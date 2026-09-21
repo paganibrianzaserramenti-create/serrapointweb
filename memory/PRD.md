@@ -48,7 +48,8 @@ App mobile per **Brianza Serramenti** (Lombardia, Italia), azienda che vende fin
 ## Push notifications (Emergent managed relay)
 - Backend: `POST /api/register-push` (auth), `send_push()` non bloccante su: fase ordine raggiunta "fresca" (<24h), ordine completato, promemoria manutenzione. `EMERGENT_PUSH_KEY=placeholder` (sostituita in deploy)
 - Frontend: `app/_layout.tsx` handler/canale a module scope, tap handler warm/cold, nudge settimanale se negate; `src/push.ts` registra token nativo a ogni apertura con utente loggato
-- `app.json`: plugin `expo-notifications`, `android.googleServicesFile` (file da fornire in pubblicazione). Funziona SOLO su build native
+- `app.json`: plugin `expo-notifications`. `android.googleServicesFile` NON impostato: aggiungere `"googleServicesFile": "./google-services.json"` in `expo.android` quando l'utente fornisce il file Firebase (un riferimento a file inesistente causava 'Could not parse Expo config'). Funziona SOLO su build native
+- expo-notifications è isolato in `src/push.ts` (require lazy, no-op su web ed Expo Go Android) per evitare crash in Expo Go
 
 ## Fasi ordine personalizzabili
 - `brand.order_phases` (9 fasi: title, body, day, icon) editabili in `/admin-brand`; validazione: tutte le chiavi, prima fase giorno 0
