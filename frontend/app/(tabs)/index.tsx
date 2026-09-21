@@ -5,8 +5,11 @@ import Feather from "@react-native-vector-icons/feather";
 import { LinearGradient } from "expo-linear-gradient";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/src/auth";
+import { useBrand, assetUrl } from "@/src/brand";
+import { Image } from "expo-image";
 import { api } from "@/src/api";
-import { colors, fonts, spacing } from "@/src/theme";
+import { colors, fonts, spacing, mix } from "@/src/theme";
+import { OrderProgressBar } from "@/src/components/order-progress";
 
 const HERO = "https://images.pexels.com/photos/5563471/pexels-photo-5563471.jpeg";
 
@@ -18,30 +21,45 @@ function daysUntil(iso: string | null): number | null {
 
 const QUICK_ACTIONS = [
   { icon: "tool", title: "Richiedi Assistenza", subtitle: "Servizio tecnico e diagnosi AI", href: "/service-new" as const, testID: "qa-service" },
+  { icon: "truck", title: "I Miei Ordini", subtitle: "Segui l'avanzamento fino all'installazione", href: "/orders" as const, testID: "qa-orders" },
   { icon: "gift", title: "Programma Referenze", subtitle: "Invita amici, guadagna punti", href: "/referrals" as const, testID: "qa-referrals" },
-  { icon: "package", title: "I Miei Prodotti", subtitle: "Guide d'uso e manutenzione", href: "/products" as const, testID: "qa-products" },
+  { icon: "package", title: "I Miei Prodotti", subtitle: "Fattura, guide d'uso e manutenzione", href: "/products" as const, testID: "qa-products" },
   { icon: "help-circle", title: "Domande Frequenti", subtitle: "Risolvi da solo i piccoli problemi", href: "/faq" as const, testID: "qa-faq" },
 ];
 
 export default function Home() {
   const insets = useSafeAreaInsets();
   const { user } = useAuth();
+  const { brand } = useBrand();
   const router = useRouter();
 
   const days = daysUntil(user?.contract_expires ?? null);
 
   const { data: services } = useQuery({ queryKey: ["services"], queryFn: api.listServiceRequests });
   const openCount = (services || []).filter((s: any) => s.status !== "completata" && s.status !== "annullata").length;
+  const { data: orders } = useQuery({ queryKey: ["orders"], queryFn: api.listOrders, enabled: user?.role !== "admin" });
+  const activeOrder = (orders || []).find((o: any) => o.status === "in_corso");
+  const { data: notif } = useQuery({ queryKey: ["notifications"], queryFn: api.listNotifications, refetchInterval: 60000 });
+  const unread = notif?.unread_count || 0;
 
   return (
     <ScrollView style={{ flex: 1, backgroundColor: colors.surface }} contentContainerStyle={{ paddingBottom: spacing.xxxl }}>
-      <ImageBackground source={{ uri: HERO }} style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
+      <ImageBackground source={{ uri: assetUrl(brand.hero_image_url) || HERO }} style={[styles.hero, { paddingTop: insets.top + spacing.lg }]}>
         <LinearGradient
-          colors={["rgba(42,38,36,0.2)", "rgba(42,38,36,0.9)"]}
+          colors={["rgba(0,0,0,0.15)", mix(colors.surfaceInverse, "#000000", 0.1) + "E6"]}
           style={StyleSheet.absoluteFill}
         />
+        <Pressable testID="notif-bell" onPress={() => router.push("/notifications")} style={[styles.bell, { top: insets.top + spacing.sm }]}>
+          <Feather name="bell" size={22} color={colors.onBrand} />
+          {unread > 0 && (
+            <View style={styles.bellBadge}>
+              <Text style={styles.bellBadgeText}>{unread > 9 ? "9+" : unread}</Text>
+            </View>
+          )}
+        </Pressable>
         <View style={{ paddingHorizontal: spacing.xl, paddingBottom: spacing.xl }}>
-          <Text style={styles.brand}>Brianza Serramenti</Text>
+          {brand.logo_url ? <Image source={{ uri: assetUrl(brand.logo_url) }} style={styles.logo} contentFit="contain" /> : null}
+          <Text style={styles.brand}>{brand.company_name}</Text>
           <Text style={styles.hello}>Buongiorno,{"\n"}{user?.name?.split(" ")[0] || "Cliente"}</Text>
           <View style={styles.badge}>
             <View style={styles.dot} />
@@ -66,6 +84,21 @@ export default function Home() {
           <Text style={styles.sectionEyebrow}>La tua area</Text>
           <Text style={styles.sectionTitle}>Servizi rapidi</Text>
         </View>
+
+        {activeOrder && (
+          <Pressable testID="active-order-card" onPress={() => router.push(`/order/${activeOrder.id}`)} style={styles.orderCard}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.orderEyebrow}>Il tuo ordine</Text>
+              <Text style={styles.orderEyebrow}>Giorno {Math.min(activeOrder.elapsed_days, activeOrder.duration_days)}/{activeOrder.duration_days}</Text>
+            </View>
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.sm }}>
+              <Feather name={activeOrder.current_phase.icon} size={18} color={colors.brand} />
+              <Text style={styles.orderPhase}>{activeOrder.current_phase.title}</Text>
+            </View>
+            <Text style={styles.orderTitle} numberOfLines={1}>{activeOrder.title}</Text>
+            <OrderProgressBar progress={activeOrder.progress} />
+          </Pressable>
+        )}
 
         {openCount > 0 && (
           <Pressable
@@ -115,6 +148,14 @@ export default function Home() {
 
 const styles = StyleSheet.create({
   hero: { height: 340, justifyContent: "flex-end" },
+  bell: { position: "absolute", right: spacing.lg, width: 44, height: 44, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.14)", borderRadius: 22 },
+  bellBadge: { position: "absolute", top: 4, right: 4, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: colors.brand, alignItems: "center", justifyContent: "center", paddingHorizontal: 4 },
+  bellBadgeText: { fontFamily: fonts.bodySemi, fontSize: 10, color: colors.onBrand },
+  logo: { width: 96, height: 40, marginBottom: spacing.sm, alignSelf: "flex-start" },
+  orderCard: { padding: spacing.lg, backgroundColor: colors.surfaceSecondary, marginBottom: spacing.lg },
+  orderEyebrow: { fontFamily: fonts.bodyMedium, fontSize: 11, letterSpacing: 2, textTransform: "uppercase", color: colors.muted },
+  orderPhase: { fontFamily: fonts.display, fontSize: 22, color: colors.onSurface },
+  orderTitle: { fontFamily: fonts.body, fontSize: 13, color: colors.muted, marginTop: 2 },
   brand: { fontFamily: fonts.bodyMedium, color: colors.onBrand, fontSize: 12, letterSpacing: 3, textTransform: "uppercase", opacity: 0.9 },
   hello: { fontFamily: fonts.display, color: colors.onBrand, fontSize: 40, lineHeight: 44, marginTop: spacing.sm },
   badge: { flexDirection: "row", alignItems: "center", marginTop: spacing.lg, alignSelf: "flex-start", paddingVertical: 6, paddingHorizontal: 12, backgroundColor: "rgba(255,255,255,0.12)", borderRadius: 999 },

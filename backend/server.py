@@ -1,12 +1,13 @@
 import os
 import jwt
+import json
 import uuid
 import base64
 import logging
 import hashlib
 import secrets
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Literal
 
@@ -182,6 +183,95 @@ class ProductIn(BaseModel):
     warranty_expires: Optional[str] = ""
 
 
+class OrderIn(BaseModel):
+    user_id: str
+    title: str  # es. "6 finestre PVC + 1 portafinestra"
+    purchase_date: Optional[str] = None  # YYYY-MM-DD, default oggi
+    duration_days: int = Field(default=90, ge=7, le=365)
+    internal_note: Optional[str] = ""  # visibile solo all'admin
+
+
+class OrderUpdate(BaseModel):
+    status: Optional[Literal["in_corso", "completato", "annullato"]] = None
+    duration_days: Optional[int] = Field(default=None, ge=7, le=365)
+    purchase_date: Optional[str] = None
+    title: Optional[str] = None
+    internal_note: Optional[str] = None
+
+
+class InvoiceAnalyzeIn(BaseModel):
+    file_base64: str
+    mime_type: str = "image/jpeg"  # image/* oppure application/pdf
+
+
+class InvoiceItem(BaseModel):
+    product_type: str = "finestra"
+    name: str
+    model: Optional[str] = ""
+    quantity: int = 1
+    location: Optional[str] = ""
+
+
+class InvoiceConfirmIn(BaseModel):
+    invoice_number: Optional[str] = ""
+    purchase_date: Optional[str] = None  # YYYY-MM-DD
+    items: List[InvoiceItem]
+    create_order: bool = True
+
+
+class ProductUpdate(BaseModel):
+    name: Optional[str] = None
+    model: Optional[str] = None
+    location: Optional[str] = None
+    product_type: Optional[str] = None
+
+
+class ProductTypeIn(BaseModel):
+    key: str
+    label: str
+    icon: Optional[str] = "layout"
+    title: Optional[str] = ""
+    usage: List[str] = []
+    maintenance: List[str] = []
+
+
+class BrandIn(BaseModel):
+    company_name: Optional[str] = None
+    tagline: Optional[str] = None
+    welcome_message: Optional[str] = None
+    logo_url: Optional[str] = None
+    hero_image_url: Optional[str] = None
+    primary_color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    dark_color: Optional[str] = Field(default=None, pattern=r"^#[0-9a-fA-F]{6}$")
+    phone: Optional[str] = None
+    email: Optional[str] = None
+    address: Optional[str] = None
+    website: Optional[str] = None
+    hours: Optional[str] = None
+    notification_signature: Optional[str] = None
+    product_types: Optional[List[ProductTypeIn]] = None
+
+
+class BrandUploadIn(BaseModel):
+    image_base64: str
+    kind: Literal["logo", "hero"]
+    mime_type: str = "image/jpeg"
+
+
+class SocialConfigIn(BaseModel):
+    instagram_handle: Optional[str] = None
+    facebook_handle: Optional[str] = None
+    meta_user_token: Optional[str] = None   # token utente (Instagram)
+    meta_page_token: Optional[str] = None   # token pagina (Facebook)
+    meta_page_id: Optional[str] = None
+    meta_ig_user_id: Optional[str] = None
+    enabled: Optional[bool] = None
+
+
+class SocialConnectIn(BaseModel):
+    user_token: str
+
+
 # ------------------- Auth Routes -------------------
 @api.post("/auth/register")
 async def register(payload: RegisterIn):
@@ -318,9 +408,10 @@ async def ai_diagnose(payload: DiagnoseIn, u=Depends(get_current_user)):
     if b64.startswith("data:"):
         b64 = b64.split(",", 1)[1]
 
+    brand = await get_brand_doc()
     system = (
         "Sei un tecnico esperto di serramenti (finestre, portefinestre, pergole, vetrate) "
-        "di Brianza Serramenti in Lombardia. Analizza la foto del cliente e fornisci una "
+        f"di {brand['company_name']}. Analizza la foto del cliente e fornisci una "
         "diagnosi PRELIMINARE breve e chiara IN ITALIANO. "
         "Rispondi SEMPRE con questo formato esatto:\n\n"
         "PROBLEMA: <descrizione breve del problema visibile, max 2 righe>\n"
@@ -424,7 +515,16 @@ async def delete_promotion(promo_id: str, _=Depends(require_admin)):
 async def list_products(u=Depends(get_current_user)):
     q = {} if u["role"] == "admin" else {"user_id": u["id"]}
     cur = db.products.find(q, {"_id": 0}).sort("created_at", -1)
-    return await cur.to_list(500)
+    items = await cur.to_list(500)
+    if u["role"] == "admin":
+        names: dict = {}
+        for p in items:
+            if not p.get("user_name"):
+                if p["user_id"] not in names:
+                    owner = await db.users.find_one({"id": p["user_id"]}, {"_id": 0, "name": 1})
+                    names[p["user_id"]] = owner.get("name", "") if owner else ""
+                p["user_name"] = names[p["user_id"]]
+    return items
 
 
 @api.post("/products")
@@ -434,6 +534,195 @@ async def create_product(payload: ProductIn, _=Depends(require_admin)):
     doc["created_at"] = now_utc().isoformat()
     await db.products.insert_one(doc)
     return {k: v for k, v in doc.items() if k != "_id"}
+
+
+async def _owned_product(product_id: str, u: dict) -> dict:
+    p = await db.products.find_one({"id": product_id}, {"_id": 0})
+    if not p:
+        raise HTTPException(404, "Prodotto non trovato")
+    if u["role"] != "admin" and p["user_id"] != u["id"]:
+        raise HTTPException(403, "Non autorizzato")
+    return p
+
+
+@api.put("/products/{product_id}")
+async def update_product(product_id: str, payload: ProductUpdate, u=Depends(get_current_user)):
+    await _owned_product(product_id, u)
+    update = {k: v for k, v in payload.dict().items() if v is not None}
+    if update:
+        await db.products.update_one({"id": product_id}, {"$set": update})
+    return await db.products.find_one({"id": product_id}, {"_id": 0})
+
+
+@api.delete("/products/{product_id}")
+async def delete_product(product_id: str, u=Depends(get_current_user)):
+    await _owned_product(product_id, u)
+    await db.products.delete_one({"id": product_id})
+    return {"ok": True}
+
+
+# ------------------- Invoices (fattura -> prodotti + ordine) -------------------
+PRODUCT_TYPES = ("finestra", "portafinestra", "pergola", "vetrata")
+
+
+def _pdf_to_images(pdf_bytes: bytes, max_pages: int = 2) -> List[str]:
+    import pymupdf as fitz
+    out = []
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        for page in list(doc)[:max_pages]:
+            pix = page.get_pixmap(dpi=110)
+            out.append(base64.b64encode(pix.tobytes("png")).decode())
+    return out
+
+
+@api.post("/invoices/analyze")
+async def analyze_invoice(payload: InvoiceAnalyzeIn, u=Depends(get_current_user)):
+    if not EMERGENT_LLM_KEY:
+        raise HTTPException(500, "AI non configurata")
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+
+    b64 = payload.file_base64
+    if b64.startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+
+    if payload.mime_type == "application/pdf":
+        try:
+            images = _pdf_to_images(base64.b64decode(b64))
+        except Exception as e:
+            logger.exception("PDF conversion failed")
+            raise HTTPException(400, f"PDF non leggibile: {e}")
+        if not images:
+            raise HTTPException(400, "PDF vuoto")
+    else:
+        images = [b64]
+
+    brand = await get_brand_doc()
+    type_keys = [t["key"] for t in brand["product_types"]]
+    type_desc = ", ".join(f"{t['key']} ({t['label']})" for t in brand["product_types"])
+    system = (
+        f"Sei l'assistente amministrativo di {brand['company_name']} (azienda di serramenti). "
+        "Leggi la fattura o il contratto d'acquisto del cliente ed estrai i prodotti acquistati. "
+        "Rispondi SOLO con JSON valido, senza testo aggiuntivo né markdown, con questo schema:\n"
+        '{"invoice_number": "string|null", "purchase_date": "YYYY-MM-DD|null", "supplier": "string|null", '
+        '"items": [{"product_type": "' + "|".join(type_keys) + '", "name": "descrizione breve", '
+        '"model": "modello/serie o stringa vuota", "quantity": 1, "location": "stanza se indicata o stringa vuota"}]}\n'
+        f"Tipi di prodotto ammessi: {type_desc}. "
+        "Regole: raggruppa le righe identiche sommando le quantità; ignora posa, trasporto, IVA, acconti, accessori minori; "
+        f"se il tipo non è chiaro usa '{type_keys[0]}'; le date in formato ISO. Se non è una fattura di serramenti restituisci items vuoto."
+    )
+    chat = LlmChat(
+        api_key=EMERGENT_LLM_KEY,
+        session_id=f"inv-{u['id']}-{uuid.uuid4().hex[:8]}",
+        system_message=system,
+    ).with_model("anthropic", "claude-sonnet-4-6")
+    msg = UserMessage(
+        text="Estrai i prodotti da questa fattura.",
+        file_contents=[ImageContent(image_base64=img) for img in images],
+    )
+    try:
+        raw = await chat.send_message(msg)
+        text = (raw if isinstance(raw, str) else str(raw)).strip()
+        if text.startswith("```"):
+            text = text.strip("`")
+            text = text[text.find("{"):]
+        data = json.loads(text[text.find("{"): text.rfind("}") + 1])
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.exception("Invoice analysis failed")
+        raise HTTPException(502, f"Errore lettura fattura: {e}")
+
+    items = []
+    for it in data.get("items", []) or []:
+        pt = str(it.get("product_type", "")).lower()
+        items.append({
+            "product_type": pt if pt in type_keys else type_keys[0],
+            "name": str(it.get("name", "")).strip() or "Serramento",
+            "model": str(it.get("model") or "").strip(),
+            "quantity": max(1, int(it.get("quantity") or 1)),
+            "location": str(it.get("location") or "").strip(),
+        })
+    pd = data.get("purchase_date")
+    try:
+        pd = date.fromisoformat(pd).isoformat() if pd else None
+    except ValueError:
+        pd = None
+    return {
+        "invoice_number": data.get("invoice_number") or "",
+        "purchase_date": pd,
+        "supplier": data.get("supplier") or "",
+        "items": items,
+    }
+
+
+@api.post("/invoices/confirm")
+async def confirm_invoice(payload: InvoiceConfirmIn, u=Depends(get_current_user)):
+    if not payload.items:
+        raise HTTPException(400, "Nessun prodotto da salvare")
+    pd = payload.purchase_date or now_utc().date().isoformat()
+    try:
+        date.fromisoformat(pd)
+    except ValueError:
+        raise HTTPException(400, "Data acquisto non valida (formato AAAA-MM-GG)")
+
+    invoice_id = make_id()
+    ts = now_utc().isoformat()
+    brand = await get_brand_doc()
+    type_keys = [t["key"] for t in brand["product_types"]]
+    products = []
+    for it in payload.items:
+        for _ in range(it.quantity):
+            products.append({
+                "id": make_id(),
+                "user_id": u["id"],
+                "user_name": u.get("name", ""),
+                "product_type": it.product_type if it.product_type in type_keys else type_keys[0],
+                "name": it.name,
+                "model": it.model or "",
+                "location": it.location or "",
+                "installed_at": "",
+                "warranty_expires": "",
+                "invoice_id": invoice_id,
+                "invoice_number": payload.invoice_number or "",
+                "source": "fattura",
+                "created_at": ts,
+            })
+    await db.products.insert_many(products)
+
+    order_view_out = None
+    if payload.create_order:
+        summary = " + ".join(f"{it.quantity} {it.name}" for it in payload.items)
+        order = {
+            "id": make_id(),
+            "user_id": u["id"],
+            "user_name": u.get("name", ""),
+            "user_email": u["email"],
+            "title": summary[:120],
+            "purchase_date": pd,
+            "duration_days": 90,
+            "status": "in_corso",
+            "internal_note": f"Creato automaticamente da fattura {payload.invoice_number or 'caricata dal cliente'}",
+            "invoice_id": invoice_id,
+            "created_at": ts,
+        }
+        await db.orders.insert_one(order)
+        await sync_order_messages(order)
+        order_view_out = order_view(order)
+
+    await db.invoices.insert_one({
+        "id": invoice_id,
+        "user_id": u["id"],
+        "invoice_number": payload.invoice_number or "",
+        "purchase_date": pd,
+        "items": [it.dict() for it in payload.items],
+        "order_id": order_view_out["id"] if order_view_out else None,
+        "created_at": ts,
+    })
+    return {
+        "invoice_id": invoice_id,
+        "products_created": len(products),
+        "order": order_view_out,
+    }
 
 
 # ------------------- Product Care Guides (static content) -------------------
@@ -496,7 +785,327 @@ CARE_GUIDES = {
 
 @api.get("/care-guides")
 async def care_guides(_=Depends(get_current_user)):
-    return CARE_GUIDES
+    b = await get_brand_doc()
+    return {
+        t["key"]: {"title": t.get("title") or t["label"], "usage": t.get("usage", []), "maintenance": t.get("maintenance", [])}
+        for t in b["product_types"]
+    }
+
+
+# ------------------- Brand (white-label) -------------------
+import requests as _requests
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import Response
+
+STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+STORAGE_APP = "serramenti-app"
+_storage_key: Optional[str] = None
+
+PRODUCT_ICONS = {"finestra": "layout", "portafinestra": "columns", "pergola": "sun", "vetrata": "square"}
+DEFAULT_BRAND = {
+    "id": "brand",
+    "company_name": "Brianza Serramenti",
+    "tagline": "Serramenti · Lombardia",
+    "welcome_message": "Accedi al tuo servizio di manutenzione premium.",
+    "logo_url": "",
+    "hero_image_url": "https://images.pexels.com/photos/5563471/pexels-photo-5563471.jpeg",
+    "primary_color": "#C25946",
+    "dark_color": "#2A2624",
+    "phone": "+39 039 000 0000",
+    "email": "info@brianzaserramenti.it",
+    "address": "Via Roma 1, Monza (MB)",
+    "website": "https://www.brianzaserramenti.it",
+    "hours": "Lun–Ven 8:30–12:30 / 14:00–18:00",
+    "notification_signature": "Il team di Brianza Serramenti",
+    "product_types": [
+        {"key": k, "label": v["title"].split(" in ")[0].split(" ")[0] if k != "portafinestra" else "Portafinestra",
+         "icon": PRODUCT_ICONS[k], "title": v["title"], "usage": v["usage"], "maintenance": v["maintenance"]}
+        for k, v in CARE_GUIDES.items()
+    ],
+}
+# Etichette singolari pulite
+for _t in DEFAULT_BRAND["product_types"]:
+    _t["label"] = {"finestra": "Finestra", "portafinestra": "Portafinestra", "pergola": "Pergola", "vetrata": "Vetrata"}[_t["key"]]
+
+
+async def get_brand_doc() -> dict:
+    b = await db.brand.find_one({"id": "brand"}, {"_id": 0})
+    if not b:
+        b = dict(DEFAULT_BRAND)
+        b["updated_at"] = now_utc().isoformat()
+        await db.brand.insert_one(dict(b))
+        b.pop("_id", None)
+    return b
+
+
+def _init_storage() -> str:
+    global _storage_key
+    if _storage_key:
+        return _storage_key
+    r = _requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    r.raise_for_status()
+    _storage_key = r.json()["storage_key"]
+    return _storage_key
+
+
+def _put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = _init_storage()
+    r = _requests.put(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key, "Content-Type": content_type}, data=data, timeout=120)
+    r.raise_for_status()
+    return r.json()
+
+
+def _get_object(path: str) -> tuple:
+    global _storage_key
+    key = _init_storage()
+    r = _requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    if r.status_code == 503:
+        _storage_key = None
+        key = _init_storage()
+        r = _requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    r.raise_for_status()
+    return r.content, r.headers.get("Content-Type", "application/octet-stream")
+
+
+@api.get("/brand")
+async def get_brand():
+    b = await get_brand_doc()
+    social = {**SOCIAL_DEFAULT, **(b.get("social") or {})}
+    b["social"] = {"enabled": social["enabled"], "instagram_handle": social["instagram_handle"], "facebook_handle": social["facebook_handle"]}
+    return b
+
+
+@api.put("/brand")
+async def update_brand(payload: BrandIn, _=Depends(require_admin)):
+    await get_brand_doc()
+    update = {k: v for k, v in payload.dict().items() if v is not None}
+    if "product_types" in update:
+        seen = set()
+        cleaned = []
+        for t in update["product_types"]:
+            key = "".join(ch for ch in t["key"].lower().strip().replace(" ", "_") if ch.isalnum() or ch == "_")
+            if not key or key in seen or not t["label"].strip():
+                continue
+            seen.add(key)
+            t["key"] = key
+            t["title"] = t.get("title") or t["label"]
+            cleaned.append(t)
+        if not cleaned:
+            raise HTTPException(400, "Serve almeno un tipo di prodotto")
+        update["product_types"] = cleaned
+    update["updated_at"] = now_utc().isoformat()
+    await db.brand.update_one({"id": "brand"}, {"$set": update})
+    return await get_brand()
+
+
+@api.post("/brand/upload")
+async def upload_brand_image(payload: BrandUploadIn, _=Depends(require_admin)):
+    b64 = payload.image_base64
+    if b64.startswith("data:"):
+        b64 = b64.split(",", 1)[1]
+    data = base64.b64decode(b64)
+    if len(data) > 5 * 1024 * 1024:
+        raise HTTPException(413, "Immagine troppo grande (max 5 MB)")
+    ext = "png" if "png" in payload.mime_type else "jpg"
+    fname = f"{uuid.uuid4().hex}.{ext}"
+    path = f"{STORAGE_APP}/brand/{fname}"
+    try:
+        await run_in_threadpool(_put_object, path, data, payload.mime_type)
+    except _requests.HTTPError as e:
+        code = e.response.status_code if e.response is not None else 502
+        if code == 402:
+            raise HTTPException(402, "Credito storage esaurito: ricarica per caricare immagini")
+        logger.exception("brand upload failed")
+        raise HTTPException(502, "Caricamento immagine non riuscito")
+    await db.brand_assets.insert_one({"id": fname, "path": path, "content_type": payload.mime_type, "kind": payload.kind, "created_at": now_utc().isoformat()})
+    url = f"/api/brand/files/{fname}"
+    field = "logo_url" if payload.kind == "logo" else "hero_image_url"
+    await get_brand_doc()
+    await db.brand.update_one({"id": "brand"}, {"$set": {field: url, "updated_at": now_utc().isoformat()}})
+    return await get_brand()
+
+
+@api.get("/brand/files/{fname}")
+async def brand_file(fname: str):
+    asset = await db.brand_assets.find_one({"id": fname}, {"_id": 0})
+    if not asset:
+        raise HTTPException(404, "File non trovato")
+    try:
+        content, ctype = await run_in_threadpool(_get_object, asset["path"])
+    except Exception:
+        logger.exception("brand file read failed")
+        raise HTTPException(502, "Immagine non disponibile")
+    return Response(content=content, media_type=asset.get("content_type") or ctype, headers={"Cache-Control": "public, max-age=86400"})
+
+
+# ------------------- Social feed (Meta Graph API) -------------------
+import httpx
+
+META_API_VERSION = os.environ.get("META_API_VERSION", "v25.0")
+GRAPH = f"https://graph.facebook.com/{META_API_VERSION}"
+SOCIAL_SECRET_FIELDS = ("meta_user_token", "meta_page_token")
+SOCIAL_CACHE_MIN = 30
+SOCIAL_DEFAULT = {
+    "enabled": False, "instagram_handle": "", "facebook_handle": "",
+    "meta_user_token": "", "meta_page_token": "", "meta_page_id": "", "meta_ig_user_id": "",
+    "last_sync": None, "last_error": "",
+}
+SAMPLE_POSTS = [
+    {"id": "s1", "source": "instagram", "image": "https://images.pexels.com/photos/5563471/pexels-photo-5563471.jpeg",
+     "caption": "☀️ Promo estate: -15% sulle pergole bioclimatiche installate entro settembre. Scrivici in DM per un preventivo gratuito!", "permalink": ""},
+    {"id": "s2", "source": "facebook", "image": "https://images.pexels.com/photos/5691503/pexels-photo-5691503.jpeg",
+     "caption": "Nuova installazione a Monza: vetrata panoramica scorrevole con vetro basso-emissivo. Luce, comfort e silenzio. 🏠", "permalink": ""},
+    {"id": "s3", "source": "instagram", "image": "https://images.pexels.com/photos/38217526/pexels-photo-38217526.jpeg",
+     "caption": "Porta un amico 🎁 Per ogni referenza convertita ricevi 50 punti da usare sul rinnovo della manutenzione.", "permalink": ""},
+    {"id": "s4", "source": "facebook", "image": "https://images.pexels.com/photos/1571460/pexels-photo-1571460.jpeg",
+     "caption": "Finestre in PVC Serie Premium 76: isolamento termico certificato e 10 anni di garanzia. Pagamento in 24 rate senza interessi.", "permalink": ""},
+    {"id": "s5", "source": "instagram", "image": "https://images.pexels.com/photos/2724749/pexels-photo-2724749.jpeg",
+     "caption": "Manutenzione autunnale ✅ Controllo guarnizioni e lubrificazione cerniere: prenota dall'app la tua visita.", "permalink": ""},
+]
+
+
+def social_public(cfg: dict) -> dict:
+    out = {k: v for k, v in cfg.items() if k not in SOCIAL_SECRET_FIELDS}
+    out["connected"] = bool(cfg.get("meta_user_token") or cfg.get("meta_page_token"))
+    out["has_user_token"] = bool(cfg.get("meta_user_token"))
+    out["has_page_token"] = bool(cfg.get("meta_page_token"))
+    return out
+
+
+async def get_social_cfg() -> dict:
+    b = await get_brand_doc()
+    return {**SOCIAL_DEFAULT, **(b.get("social") or {})}
+
+
+async def meta_get(client: httpx.AsyncClient, path: str, token: str, params: dict) -> dict:
+    r = await client.get(f"{GRAPH}/{path}", params={**params, "access_token": token})
+    data = r.json()
+    if r.is_error or "error" in data:
+        raise RuntimeError(data.get("error", {}).get("message", f"Meta HTTP {r.status_code}"))
+    return data
+
+
+async def fetch_social_posts(cfg: dict) -> List[dict]:
+    posts: List[dict] = []
+    errors: List[str] = []
+    ig_token = cfg.get("meta_user_token") or cfg.get("meta_page_token")
+    fb_token = cfg.get("meta_page_token") or cfg.get("meta_user_token")
+    async with httpx.AsyncClient(timeout=20) as client:
+        if cfg.get("meta_ig_user_id") and ig_token:
+            try:
+                ig = await meta_get(client, f"{cfg['meta_ig_user_id']}/media", ig_token, {
+                    "fields": "id,media_type,media_url,thumbnail_url,caption,permalink,timestamp", "limit": "15"})
+                for x in ig.get("data", []):
+                    img = x.get("media_url") if x.get("media_type") in ("IMAGE", "CAROUSEL_ALBUM") else x.get("thumbnail_url")
+                    if img:
+                        posts.append({"id": x["id"], "source": "instagram", "image": img, "caption": x.get("caption", ""),
+                                      "permalink": x.get("permalink", ""), "timestamp": x.get("timestamp")})
+            except Exception as e:
+                errors.append(f"Instagram: {e}")
+        if cfg.get("meta_page_id") and fb_token:
+            try:
+                fb = await meta_get(client, f"{cfg['meta_page_id']}/posts", fb_token, {
+                    "fields": "id,full_picture,message,permalink_url,created_time", "limit": "15"})
+                for x in fb.get("data", []):
+                    if x.get("full_picture"):
+                        posts.append({"id": x["id"], "source": "facebook", "image": x["full_picture"], "caption": x.get("message", ""),
+                                      "permalink": x.get("permalink_url", ""), "timestamp": x.get("created_time")})
+            except Exception as e:
+                errors.append(f"Facebook: {e}")
+    posts.sort(key=lambda p: p.get("timestamp") or "", reverse=True)
+    if errors and not posts:
+        raise RuntimeError(" | ".join(errors))
+    return posts[:10]
+
+
+@api.get("/social/posts")
+async def social_posts(_=Depends(get_current_user)):
+    cfg = await get_social_cfg()
+    if not cfg.get("enabled") or not (cfg.get("meta_user_token") or cfg.get("meta_page_token")):
+        return {"items": [{**p, "timestamp": (now_utc() - timedelta(days=i * 3)).isoformat(), "is_sample": True} for i, p in enumerate(SAMPLE_POSTS)],
+                "is_sample": True, "instagram_handle": cfg.get("instagram_handle", ""), "facebook_handle": cfg.get("facebook_handle", "")}
+    cache = await db.social_cache.find_one({"id": "feed"}, {"_id": 0})
+    if cache and datetime.fromisoformat(cache["fetched_at"]) > now_utc() - timedelta(minutes=SOCIAL_CACHE_MIN):
+        items = cache["items"]
+    else:
+        try:
+            items = await fetch_social_posts(cfg)
+            await db.social_cache.update_one({"id": "feed"}, {"$set": {"id": "feed", "items": items, "fetched_at": now_utc().isoformat()}}, upsert=True)
+            await db.brand.update_one({"id": "brand"}, {"$set": {"social.last_sync": now_utc().isoformat(), "social.last_error": ""}})
+        except Exception as e:
+            logger.warning(f"Social fetch failed: {e}")
+            await db.brand.update_one({"id": "brand"}, {"$set": {"social.last_error": str(e)}})
+            items = cache["items"] if cache else []
+    return {"items": items, "is_sample": False, "instagram_handle": cfg.get("instagram_handle", ""), "facebook_handle": cfg.get("facebook_handle", "")}
+
+
+@api.get("/social/config")
+async def social_config(_=Depends(require_admin)):
+    return social_public(await get_social_cfg())
+
+
+@api.put("/social/config")
+async def update_social_config(payload: SocialConfigIn, _=Depends(require_admin)):
+    cfg = await get_social_cfg()
+    update = {k: (v.strip() if isinstance(v, str) else v) for k, v in payload.dict().items() if v is not None}
+    cfg.update(update)
+    for h in ("instagram_handle", "facebook_handle"):
+        cfg[h] = (cfg.get(h) or "").lstrip("@")
+    await db.brand.update_one({"id": "brand"}, {"$set": {"social": cfg}})
+    await db.social_cache.delete_many({})
+    return social_public(cfg)
+
+
+@api.post("/social/connect")
+async def social_connect(payload: SocialConnectIn, _=Depends(require_admin)):
+    """Dato un token utente Meta, ricava automaticamente Pagina, token pagina e account Instagram Business."""
+    token = payload.user_token.strip()
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            acc = await meta_get(client, "me/accounts", token, {"fields": "id,name,access_token,instagram_business_account,username"})
+    except Exception as e:
+        raise HTTPException(400, f"Token non valido o permessi insufficienti: {e}")
+    pages = acc.get("data", [])
+    if not pages:
+        raise HTTPException(400, "Nessuna Pagina Facebook associata a questo token (servono i permessi pages_show_list e pages_read_engagement)")
+    page = pages[0]
+    cfg = await get_social_cfg()
+    cfg.update({
+        "enabled": True,
+        "meta_user_token": token,
+        "meta_page_token": page.get("access_token", "") or token,
+        "meta_page_id": page["id"],
+        "meta_ig_user_id": (page.get("instagram_business_account") or {}).get("id", "") or cfg.get("meta_ig_user_id", ""),
+        "facebook_handle": cfg.get("facebook_handle") or page.get("username") or page.get("name", ""),
+        "last_error": "",
+    })
+    await db.brand.update_one({"id": "brand"}, {"$set": {"social": cfg}})
+    await db.social_cache.delete_many({})
+    try:
+        items = await fetch_social_posts(cfg)
+        await db.social_cache.update_one({"id": "feed"}, {"$set": {"id": "feed", "items": items, "fetched_at": now_utc().isoformat()}}, upsert=True)
+        cfg["last_sync"] = now_utc().isoformat()
+        await db.brand.update_one({"id": "brand"}, {"$set": {"social.last_sync": cfg["last_sync"]}})
+    except Exception as e:
+        cfg["last_error"] = str(e)
+        await db.brand.update_one({"id": "brand"}, {"$set": {"social.last_error": str(e)}})
+    out = social_public(cfg)
+    out["page_name"] = page.get("name", "")
+    out["pages_found"] = len(pages)
+    return out
+
+
+@api.post("/social/test")
+async def social_test(_=Depends(require_admin)):
+    cfg = await get_social_cfg()
+    try:
+        items = await fetch_social_posts(cfg)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    await db.social_cache.update_one({"id": "feed"}, {"$set": {"id": "feed", "items": items, "fetched_at": now_utc().isoformat()}}, upsert=True)
+    await db.brand.update_one({"id": "brand"}, {"$set": {"social.last_sync": now_utc().isoformat(), "social.last_error": ""}})
+    return {"ok": True, "count": len(items)}
 
 
 # ------------------- FAQ -------------------
@@ -557,6 +1166,197 @@ async def list_faqs():
     return FAQS
 
 
+# ------------------- Orders (timeline simulata 90 giorni) -------------------
+# Fasi "di cortesia": il cliente vede un avanzamento rassicurante e generico,
+# indipendente dallo stato reale di produzione/logistica.
+ORDER_PHASES = [
+    {"key": "confermato", "day": 0, "title": "Ordine confermato", "icon": "check-circle",
+     "body": "Grazie per la fiducia! Il tuo ordine è stato registrato e preso in carico dal nostro ufficio tecnico. Da qui ti terremo aggiornato passo dopo passo, direttamente in app."},
+    {"key": "progettazione", "day": 5, "title": "Progettazione tecnica", "icon": "edit-3",
+     "body": "I nostri tecnici stanno finalizzando i disegni esecutivi dei tuoi serramenti, verificando misure e dettagli di posa."},
+    {"key": "materiali", "day": 14, "title": "Approvvigionamento materiali", "icon": "layers",
+     "body": "Profili, vetri e ferramenta selezionati per il tuo progetto sono in arrivo nel nostro stabilimento."},
+    {"key": "produzione", "day": 25, "title": "Produzione in corso", "icon": "settings",
+     "body": "I tuoi serramenti sono entrati in produzione. Ogni elemento viene realizzato su misura secondo il progetto approvato."},
+    {"key": "assemblaggio", "day": 45, "title": "Vetratura e assemblaggio", "icon": "grid",
+     "body": "Stiamo montando i vetri e completando l'assemblaggio di telai e ante. Il tuo ordine prende forma!"},
+    {"key": "qualita", "day": 60, "title": "Controllo qualità", "icon": "award",
+     "body": "Ogni pezzo viene ispezionato dai nostri tecnici: tenuta, chiusure e finiture devono superare il nostro controllo qualità."},
+    {"key": "logistica", "day": 72, "title": "Preparazione alla consegna", "icon": "truck",
+     "body": "I tuoi serramenti sono imballati con cura e pronti per la spedizione. Stiamo organizzando la logistica verso casa tua."},
+    {"key": "programmazione", "day": 82, "title": "Installazione in programma", "icon": "calendar",
+     "body": "Siamo alla fase finale! Il nostro team ti contatterà a breve per concordare giorno e ora dell'installazione."},
+    {"key": "consegna", "day": 90, "title": "Consegna e installazione", "icon": "home",
+     "body": "È il momento di installare i tuoi nuovi serramenti. Il nostro team sarà da te come concordato."},
+]
+COMPLETED_MSG = {
+    "key": "completato", "title": "Installazione completata", "icon": "smile",
+    "body": "I tuoi nuovi serramenti sono installati. Grazie per aver scelto Brianza Serramenti! Trovi le guide d'uso e manutenzione nella sezione I Miei Prodotti.",
+}
+
+
+def order_view(o: dict) -> dict:
+    start = date.fromisoformat(o["purchase_date"])
+    dur = o.get("duration_days", 90)
+    elapsed = (now_utc().date() - start).days
+    completed = o["status"] == "completato"
+    phases = []
+    current_idx = 0
+    for i, p in enumerate(ORDER_PHASES):
+        d = round(p["day"] * dur / 90)
+        reached = completed or elapsed >= d
+        if reached:
+            current_idx = i
+        phases.append({
+            "key": p["key"], "title": p["title"], "icon": p["icon"], "body": p["body"],
+            "day": d, "date": (start + timedelta(days=d)).isoformat(), "reached": reached,
+        })
+    view = {k: v for k, v in o.items() if k not in ("_id", "internal_note")}
+    view.update({
+        "elapsed_days": max(0, elapsed),
+        "progress": 1.0 if completed else min(1.0, max(0.0, elapsed / dur)),
+        "current_phase": phases[current_idx],
+        "phases": phases,
+        "estimated_date": (start + timedelta(days=dur)).isoformat(),
+    })
+    return view
+
+
+async def sync_order_messages(o: dict) -> None:
+    """Crea i messaggi automatici per tutte le fasi raggiunte ma non ancora notificate."""
+    if o["status"] == "annullato":
+        return
+    view = order_view(o)
+    existing = {m["phase_key"] async for m in db.order_messages.find({"order_id": o["id"]}, {"_id": 0, "phase_key": 1})}
+    brand = await get_brand_doc()
+    sig = (brand.get("notification_signature") or "").strip()
+    suffix = f"\n\n— {sig}" if sig else ""
+    new_msgs = []
+    for p in view["phases"]:
+        if p["reached"] and p["key"] not in existing:
+            sent_at = min(datetime.fromisoformat(p["date"]).replace(hour=9, tzinfo=timezone.utc), now_utc())
+            new_msgs.append({
+                "id": make_id(), "order_id": o["id"], "user_id": o["user_id"], "order_title": o["title"],
+                "phase_key": p["key"], "title": p["title"], "body": p["body"] + suffix, "icon": p["icon"],
+                "read": False, "created_at": sent_at.isoformat(),
+            })
+    if o["status"] == "completato" and COMPLETED_MSG["key"] not in existing:
+        new_msgs.append({
+            "id": make_id(), "order_id": o["id"], "user_id": o["user_id"], "order_title": o["title"],
+            "phase_key": COMPLETED_MSG["key"], "title": COMPLETED_MSG["title"],
+            "body": COMPLETED_MSG["body"].replace("Brianza Serramenti", brand["company_name"]) + suffix,
+            "icon": COMPLETED_MSG["icon"], "read": False, "created_at": now_utc().isoformat(),
+        })
+    if new_msgs:
+        await db.order_messages.insert_many(new_msgs)
+
+
+async def sync_all_orders() -> None:
+    async for o in db.orders.find({"status": {"$ne": "annullato"}}, {"_id": 0}):
+        await sync_order_messages(o)
+
+
+async def order_message_loop() -> None:
+    while True:
+        try:
+            await sync_all_orders()
+        except Exception:
+            logger.exception("order message loop failed")
+        await asyncio.sleep(6 * 3600)
+
+
+@api.get("/orders")
+async def list_orders(u=Depends(get_current_user)):
+    q = {} if u["role"] == "admin" else {"user_id": u["id"]}
+    items = await db.orders.find(q, {"_id": 0}).sort("created_at", -1).to_list(500)
+    if u["role"] != "admin":
+        for o in items:
+            await sync_order_messages(o)
+    views = [order_view(o) for o in items]
+    if u["role"] == "admin":
+        for v, o in zip(views, items):
+            v["internal_note"] = o.get("internal_note", "")
+    return views
+
+
+@api.get("/orders/{order_id}")
+async def get_order(order_id: str, u=Depends(get_current_user)):
+    o = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(404, "Ordine non trovato")
+    if u["role"] != "admin" and o["user_id"] != u["id"]:
+        raise HTTPException(403, "Non autorizzato")
+    await sync_order_messages(o)
+    view = order_view(o)
+    view["messages"] = await db.order_messages.find({"order_id": order_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    if u["role"] == "admin":
+        view["internal_note"] = o.get("internal_note", "")
+    return view
+
+
+@api.post("/orders")
+async def create_order(payload: OrderIn, _=Depends(require_admin)):
+    cu = await db.users.find_one({"id": payload.user_id, "role": "client"}, {"_id": 0})
+    if not cu:
+        raise HTTPException(404, "Cliente non trovato")
+    pd = payload.purchase_date or now_utc().date().isoformat()
+    try:
+        date.fromisoformat(pd)
+    except ValueError:
+        raise HTTPException(400, "Data acquisto non valida (formato AAAA-MM-GG)")
+    doc = {
+        "id": make_id(),
+        "user_id": cu["id"],
+        "user_name": cu.get("name", ""),
+        "user_email": cu["email"],
+        "title": payload.title,
+        "purchase_date": pd,
+        "duration_days": payload.duration_days,
+        "status": "in_corso",
+        "internal_note": payload.internal_note or "",
+        "created_at": now_utc().isoformat(),
+    }
+    await db.orders.insert_one(doc)
+    await sync_order_messages(doc)
+    view = order_view(doc)
+    view["internal_note"] = doc["internal_note"]
+    return view
+
+
+@api.put("/orders/{order_id}")
+async def update_order(order_id: str, payload: OrderUpdate, _=Depends(require_admin)):
+    o = await db.orders.find_one({"id": order_id}, {"_id": 0})
+    if not o:
+        raise HTTPException(404, "Ordine non trovato")
+    update = {k: v for k, v in payload.dict().items() if v is not None}
+    if "purchase_date" in update:
+        try:
+            date.fromisoformat(update["purchase_date"])
+        except ValueError:
+            raise HTTPException(400, "Data acquisto non valida (formato AAAA-MM-GG)")
+    if update:
+        await db.orders.update_one({"id": order_id}, {"$set": update})
+        o.update(update)
+        await sync_order_messages(o)
+    view = order_view(o)
+    view["internal_note"] = o.get("internal_note", "")
+    return view
+
+
+@api.get("/notifications")
+async def list_notifications(u=Depends(get_current_user)):
+    async for o in db.orders.find({"user_id": u["id"], "status": {"$ne": "annullato"}}, {"_id": 0}):
+        await sync_order_messages(o)
+    items = await db.order_messages.find({"user_id": u["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"items": items, "unread_count": sum(1 for m in items if not m.get("read"))}
+
+
+@api.put("/notifications/read")
+async def mark_notifications_read(u=Depends(get_current_user)):
+    await db.order_messages.update_many({"user_id": u["id"], "read": False}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
 # ------------------- Admin dashboard -------------------
 @api.get("/admin/stats")
 async def admin_stats(_=Depends(require_admin)):
@@ -567,6 +1367,7 @@ async def admin_stats(_=Depends(require_admin)):
         "total_referrals": await db.referrals.count_documents({}),
         "pending_referrals": await db.referrals.count_documents({"status": "in_attesa"}),
         "active_promotions": await db.promotions.count_documents({"active": True}),
+        "active_orders": await db.orders.count_documents({"status": "in_corso"}),
     }
 
 
@@ -656,6 +1457,23 @@ async def seed_data():
             },
         ])
 
+    # Demo order (acquisto 40 giorni fa -> fase "Produzione in corso")
+    if await db.orders.count_documents({"user_id": demo_id}) == 0:
+        demo_order = {
+            "id": make_id(),
+            "user_id": demo_id,
+            "user_name": "Marco Rossi",
+            "user_email": "cliente@brianzaserramenti.it",
+            "title": "4 finestre PVC + 1 portafinestra scorrevole",
+            "purchase_date": (now_utc().date() - timedelta(days=40)).isoformat(),
+            "duration_days": 90,
+            "status": "in_corso",
+            "internal_note": "Vetri in ritardo dal fornitore — non comunicare al cliente.",
+            "created_at": now_utc().isoformat(),
+        }
+        await db.orders.insert_one(demo_order)
+        await sync_order_messages(demo_order)
+
     # Promotions
     if await db.promotions.count_documents({}) == 0:
         await db.promotions.insert_many([
@@ -696,7 +1514,16 @@ async def seed_data():
 async def on_start():
     await db.users.create_index("email", unique=True)
     await db.users.create_index("referral_code")
+    await db.orders.create_index("user_id")
+    await db.order_messages.create_index([("user_id", 1), ("created_at", -1)])
+    await db.order_messages.create_index([("order_id", 1), ("phase_key", 1)], unique=True)
+    await get_brand_doc()
     await seed_data()
+    try:
+        await run_in_threadpool(_init_storage)
+    except Exception as e:
+        logger.warning(f"Object storage init failed: {e}")
+    asyncio.create_task(order_message_loop())
     logger.info("Brianza API ready")
 
 

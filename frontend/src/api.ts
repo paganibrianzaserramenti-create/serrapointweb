@@ -109,4 +109,27 @@ export const api = {
 
   adminStats: () => apiFetch("/admin/stats"),
   adminUsers: () => apiFetch("/admin/users"),
+
+  listOrders: () => apiFetch("/orders"),
+  getOrder: (id: string) => apiFetch(`/orders/${id}`),
+  createOrder: (b: any) => apiFetch("/orders", { method: "POST", body: JSON.stringify(b) }),
+  updateOrder: (id: string, b: any) => apiFetch(`/orders/${id}`, { method: "PUT", body: JSON.stringify(b) }),
+
+  listNotifications: () => apiFetch("/notifications"),
+  markNotificationsRead: () => apiFetch("/notifications/read", { method: "PUT" }),
+
+  analyzeInvoice: (b: any) => apiFetch("/invoices/analyze", { method: "POST", body: JSON.stringify(b) }),
+  confirmInvoice: (b: any) => apiFetch("/invoices/confirm", { method: "POST", body: JSON.stringify(b) }),
+  updateProduct: (id: string, b: any) => apiFetch(`/products/${id}`, { method: "PUT", body: JSON.stringify(b) }),
+  deleteProduct: (id: string) => apiFetch(`/products/${id}`, { method: "DELETE" }),
+
+  getBrand: () => apiFetch("/brand"),
+  updateBrand: (b: any) => apiFetch("/brand", { method: "PUT", body: JSON.stringify(b) }),
+  uploadBrandImage: (b: any) => apiFetch("/brand/upload", { method: "POST", body: JSON.stringify(b) }),
+
+  socialPosts: () => apiFetch("/social/posts"),
+  socialConfig: () => apiFetch("/social/config"),
+  updateSocialConfig: (b: any) => apiFetch("/social/config", { method: "PUT", body: JSON.stringify(b) }),
+  socialConnect: (b: any) => apiFetch("/social/connect", { method: "POST", body: JSON.stringify(b) }),
+  socialTest: () => apiFetch("/social/test", { method: "POST" }),
 };

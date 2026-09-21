@@ -3,11 +3,14 @@ import { View, Text, TextInput, StyleSheet, Pressable, KeyboardAvoidingView, Pla
 import { useRouter, Link } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/src/auth";
+import { useBrand, assetUrl } from "@/src/brand";
+import { Image } from "expo-image";
 import { colors, fonts, spacing, radius } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
 
 export default function Login() {
   const { login } = useAuth();
+  const { brand } = useBrand();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState("");
@@ -34,13 +37,14 @@ export default function Login() {
         contentContainerStyle={{ padding: spacing.xl, paddingTop: insets.top + spacing.xxxl, paddingBottom: insets.bottom + spacing.xxl }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={styles.brand}>Brianza</Text>
-        <Text style={styles.brandSub}>Serramenti · Lombardia</Text>
+        {brand.logo_url ? (
+          <Image source={{ uri: assetUrl(brand.logo_url) }} style={styles.logo} contentFit="contain" />
+        ) : null}
+        <Text style={styles.brand} testID="login-brand-name">{brand.company_name}</Text>
+        {brand.tagline ? <Text style={styles.brandSub}>{brand.tagline}</Text> : null}
 
         <Text style={styles.title}>Bentornato</Text>
-        <Text style={styles.subtitle}>
-          Accedi al tuo servizio di manutenzione premium.
-        </Text>
+        <Text style={styles.subtitle}>{brand.welcome_message}</Text>
 
         <Text style={styles.label}>Email</Text>
         <TextInput
@@ -84,6 +88,7 @@ export default function Login() {
 }
 
 const styles = StyleSheet.create({
+  logo: { width: 120, height: 64, marginBottom: spacing.md, alignSelf: "flex-start" },
   brand: { fontFamily: fonts.displayBold, fontSize: 34, color: colors.onSurface, letterSpacing: 0.5 },
   brandSub: { fontFamily: fonts.body, fontSize: 13, color: colors.muted, letterSpacing: 2, textTransform: "uppercase", marginTop: 4 },
   title: { fontFamily: fonts.display, fontSize: 40, color: colors.onSurface, marginTop: spacing.xxxl },

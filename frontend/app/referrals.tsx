@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/src/auth";
+import { useBrand } from "@/src/brand";
 import { api } from "@/src/api";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
@@ -23,6 +24,7 @@ export default function Referrals() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user } = useAuth();
+  const { brand } = useBrand();
   const qc = useQueryClient();
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
@@ -44,7 +46,7 @@ export default function Referrals() {
   const shareCode = async () => {
     try {
       await Share.share({
-        message: `Scopri Brianza Serramenti! Usa il mio codice ${user?.referral_code} alla registrazione e ottieni una consulenza dedicata.`,
+        message: `Scopri ${brand.company_name}! Usa il mio codice ${user?.referral_code} alla registrazione e ottieni una consulenza dedicata.`,
       });
     } catch {}
   };

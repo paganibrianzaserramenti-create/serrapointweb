@@ -1,0 +1,357 @@
+import { useEffect, useState } from "react";
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Switch, Linking } from "react-native";
+import { useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Feather from "@react-native-vector-icons/feather";
+import { Image } from "expo-image";
+import * as ImagePicker from "expo-image-picker";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/src/api";
+import { useBrand, assetUrl, type Brand, type ProductType } from "@/src/brand";
+import { colors, fonts, spacing, isLight, mix } from "@/src/theme";
+import { BrandButton } from "@/src/components/ui";
+
+const PRIMARY_PRESETS = ["#C25946", "#1F4E79", "#2E7D5B", "#B8860B", "#6B4C9A", "#0F7C8C", "#C0392B", "#3D3D3D"];
+const DARK_PRESETS = ["#2A2624", "#1B1F2A", "#1E2A24", "#111111"];
+const ICONS = ["layout", "columns", "sun", "square", "grid", "home", "shield", "wind", "maximize", "sidebar"];
+const HEX = /^#[0-9a-fA-F]{6}$/;
+
+function Section({ icon, title, subtitle, children }: { icon: string; title: string; subtitle?: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <View style={styles.sectionHead}>
+        <View style={styles.sectionIcon}><Feather name={icon as any} size={16} color={colors.onBrand} /></View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          {subtitle ? <Text style={styles.sectionSub}>{subtitle}</Text> : null}
+        </View>
+      </View>
+      {children}
+    </View>
+  );
+}
+
+function Field({ label, value, onChange, placeholder, multiline, testID, keyboardType }: any) {
+  return (
+    <View style={{ marginTop: spacing.md }}>
+      <Text style={styles.label}>{label}</Text>
+      <TextInput
+        testID={testID}
+        value={value ?? ""}
+        onChangeText={onChange}
+        placeholder={placeholder}
+        placeholderTextColor={colors.muted}
+        multiline={multiline}
+        keyboardType={keyboardType}
+        autoCapitalize="none"
+        style={[styles.input, multiline && { minHeight: 60, textAlignVertical: "top" }]}
+      />
+    </View>
+  );
+}
+
+function ImageField({ label, url, kind, onUploaded }: { label: string; url: string; kind: "logo" | "hero"; onUploaded: (b: Brand) => void }) {
+  const [busy, setBusy] = useState(false);
+  const pick = async () => {
+    let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
+    if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("Galleria non disponibile", "Abilita l'accesso alle foto dalle impostazioni per caricare il logo.", [
+        { text: "Annulla", style: "cancel" }, { text: "Apri Impostazioni", onPress: () => Linking.openSettings() },
+      ]);
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({ quality: kind === "logo" ? 0.9 : 0.6, base64: true, mediaTypes: ["images"] });
+    if (res.canceled || !res.assets?.[0]?.base64) return;
+    setBusy(true);
+    try {
+      const b = await api.uploadBrandImage({ image_base64: res.assets[0].base64, kind, mime_type: res.assets[0].mimeType || "image/jpeg" });
+      onUploaded(b);
+    } catch (e: any) {
+      Alert.alert("Caricamento non riuscito", e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View style={{ marginTop: spacing.md }}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.imageRow}>
+        <View style={[styles.imagePreview, kind === "hero" && { width: 120 }]}>
+          {url ? <Image source={{ uri: assetUrl(url) }} style={{ width: "100%", height: "100%" }} contentFit={kind === "logo" ? "contain" : "cover"} /> : <Feather name="image" size={22} color={colors.muted} />}
+        </View>
+        <Pressable testID={`brand-upload-${kind}`} onPress={pick} disabled={busy} style={styles.uploadBtn}>
+          {busy ? <ActivityIndicator color={colors.onSurface} /> : <><Feather name="upload" size={16} color={colors.onSurface} /><Text style={styles.uploadText}>{url ? "Sostituisci" : "Carica"}</Text></>}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+function ColorPicker({ label, value, presets, onChange, testID }: { label: string; value: string; presets: string[]; onChange: (v: string) => void; testID: string }) {
+  return (
+    <View style={{ marginTop: spacing.md }}>
+      <Text style={styles.label}>{label}</Text>
+      <View style={styles.swatches}>
+        {presets.map((c) => (
+          <Pressable key={c} testID={`${testID}-${c.slice(1)}`} onPress={() => onChange(c)} style={[styles.swatch, { backgroundColor: c }, value.toUpperCase() === c && styles.swatchActive]}>
+            {value.toUpperCase() === c && <Feather name="check" size={14} color={isLight(c) ? "#000000" : "#FFFFFF"} />}
+          </Pressable>
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+        <View style={[styles.swatch, { backgroundColor: HEX.test(value) ? value : colors.border }]} />
+        <TextInput testID={`${testID}-hex`} value={value} onChangeText={(v) => onChange(v.startsWith("#") ? v : `#${v}`)} placeholder="#RRGGBB" placeholderTextColor={colors.muted} autoCapitalize="characters" style={[styles.input, { flex: 1 }]} maxLength={7} />
+      </View>
+    </View>
+  );
+}
+
+export default function AdminBrand() {
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const qc = useQueryClient();
+  const { brand, setBrand } = useBrand();
+  const [form, setForm] = useState<Brand>(brand);
+  const [saving, setSaving] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const { data: social, refetch: refetchSocial } = useQuery({ queryKey: ["socialConfig"], queryFn: api.socialConfig });
+  const [socialForm, setSocialForm] = useState<any>({});
+  const [token, setToken] = useState("");
+  const [connecting, setConnecting] = useState(false);
+  useEffect(() => {
+    if (social) setSocialForm(social);
+  }, [social]);
+
+  const set = (patch: Partial<Brand>) => setForm((f) => ({ ...f, ...patch }));
+  const setType = (idx: number, patch: Partial<ProductType>) => set({ product_types: form.product_types.map((t, i) => (i === idx ? { ...t, ...patch } : t)) });
+  const removeType = (idx: number) => set({ product_types: form.product_types.filter((_, i) => i !== idx) });
+  const addType = () => set({ product_types: [...form.product_types, { key: "", label: "", icon: "layout", title: "", usage: [], maintenance: [] }] });
+  const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
+  const save = async () => {
+    if (!form.company_name.trim()) return Alert.alert("Manca il nome", "Inserisci il nome dell'azienda.");
+    if (!HEX.test(form.primary_color) || !HEX.test(form.dark_color)) return Alert.alert("Colore non valido", "Usa il formato #RRGGBB.");
+    const types = form.product_types.map((t) => ({ ...t, key: t.key || slug(t.label), title: t.title || t.label })).filter((t) => t.label.trim());
+    if (!types.length) return Alert.alert("Prodotti", "Serve almeno un tipo di prodotto.");
+    setSaving(true);
+    try {
+      const { logo_url, hero_image_url, ...rest } = form as any;
+      const b = await api.updateBrand({ ...rest, product_types: types });
+      await api.updateSocialConfig({
+        instagram_handle: socialForm.instagram_handle ?? "",
+        facebook_handle: socialForm.facebook_handle ?? "",
+        enabled: !!socialForm.enabled,
+        ...(showAdvanced ? { meta_page_id: socialForm.meta_page_id ?? "", meta_ig_user_id: socialForm.meta_ig_user_id ?? "" } : {}),
+      });
+      const colorsChanged = b.primary_color !== brand.primary_color || b.dark_color !== brand.dark_color;
+      setBrand(b);
+      setForm({ ...form, ...b });
+      qc.invalidateQueries({ queryKey: ["care"] });
+      qc.invalidateQueries({ queryKey: ["socialPosts"] });
+      qc.invalidateQueries({ queryKey: ["socialConfig"] });
+      if (colorsChanged && Platform.OS === "web" && typeof window !== "undefined") {
+        window.location.reload();
+        return;
+      }
+      Alert.alert("Salvato", colorsChanged ? "Impostazioni salvate. I nuovi colori saranno visibili ovunque al prossimo avvio dell'app." : "Impostazioni del brand aggiornate.");
+    } catch (e: any) {
+      Alert.alert("Errore", e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const connect = async () => {
+    if (!token.trim()) return Alert.alert("Token mancante", "Incolla il token utente Meta (Graph API Explorer o Facebook Login for Business).");
+    setConnecting(true);
+    try {
+      const r = await api.socialConnect({ user_token: token.trim() });
+      setToken("");
+      setSocialForm(r);
+      refetchSocial();
+      qc.invalidateQueries({ queryKey: ["socialPosts"] });
+      Alert.alert("Social collegati", `Pagina: ${r.page_name || r.meta_page_id}${r.meta_ig_user_id ? "\nInstagram Business collegato" : "\nNessun account Instagram Business trovato sulla pagina"}${r.last_error ? `\nAttenzione: ${r.last_error}` : ""}`);
+    } catch (e: any) {
+      Alert.alert("Connessione non riuscita", e.message);
+    } finally {
+      setConnecting(false);
+    }
+  };
+
+  const testSocial = async () => {
+    try {
+      const r = await api.socialTest();
+      qc.invalidateQueries({ queryKey: ["socialPosts"] });
+      Alert.alert("Connessione OK", `${r.count} post recuperati.`);
+    } catch (e: any) {
+      Alert.alert("Verifica fallita", e.message);
+    }
+  };
+
+  const previewPrimary = HEX.test(form.primary_color) ? form.primary_color : colors.brand;
+  const previewDark = HEX.test(form.dark_color) ? form.dark_color : colors.onSurface;
+
+  return (
+    <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.surface }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
+      <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+        <Pressable testID="brand-back" onPress={() => router.back()} style={{ padding: spacing.sm }}>
+          <Feather name="chevron-left" size={26} color={colors.onSurface} />
+        </Pressable>
+        <Text style={styles.headerTitle}>Personalizza l'app</Text>
+        <View style={{ width: 40 }} />
+      </View>
+
+      <ScrollView contentContainerStyle={{ padding: spacing.xl, paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
+        <Text style={styles.intro}>Tutto ciò che modifichi qui viene applicato all'app di tutti i clienti, senza bisogno di una nuova pubblicazione.</Text>
+
+        <Section icon="award" title="Identità" subtitle="Nome, slogan, logo e immagine di copertina">
+          <Field testID="brand-name" label="Nome azienda" value={form.company_name} onChange={(v: string) => set({ company_name: v })} placeholder="es. Rossi Serramenti" />
+          <Field testID="brand-tagline" label="Slogan / sottotitolo" value={form.tagline} onChange={(v: string) => set({ tagline: v })} placeholder="es. Serramenti · Lombardia" />
+          <Field testID="brand-welcome" label="Messaggio di benvenuto (login)" value={form.welcome_message} onChange={(v: string) => set({ welcome_message: v })} placeholder="es. Accedi al tuo servizio di manutenzione." multiline />
+          <ImageField label="Logo" url={form.logo_url} kind="logo" onUploaded={(b) => { setBrand(b); set({ logo_url: b.logo_url }); }} />
+          <ImageField label="Immagine di copertina (Home)" url={form.hero_image_url} kind="hero" onUploaded={(b) => { setBrand(b); set({ hero_image_url: b.hero_image_url }); }} />
+        </Section>
+
+        <Section icon="droplet" title="Colori" subtitle="Scegli un colore o inserisci il codice esadecimale">
+          <ColorPicker testID="brand-primary" label="Colore principale (pulsanti, accenti)" value={form.primary_color} presets={PRIMARY_PRESETS} onChange={(v) => set({ primary_color: v })} />
+          <ColorPicker testID="brand-dark" label="Colore scuro (titoli, testo)" value={form.dark_color} presets={DARK_PRESETS} onChange={(v) => set({ dark_color: v })} />
+          <View style={styles.preview}>
+            <Text style={[styles.previewTitle, { color: previewDark }]}>{form.company_name || "Anteprima"}</Text>
+            <Text style={{ fontFamily: fonts.body, fontSize: 12, color: mix(previewDark, "#FFFFFF", 0.4) }}>Così appariranno i tuoi colori</Text>
+            <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md }}>
+              <View style={[styles.previewBtn, { backgroundColor: previewPrimary }]}><Text style={{ fontFamily: fonts.bodySemi, fontSize: 12, color: isLight(previewPrimary) ? previewDark : "#FFFFFF" }}>PULSANTE</Text></View>
+              <View style={[styles.previewBtn, { backgroundColor: mix(previewPrimary, "#FFFFFF", 0.82) }]}><Text style={{ fontFamily: fonts.bodySemi, fontSize: 12, color: mix(previewPrimary, "#000000", 0.25) }}>AVVISO</Text></View>
+              <View style={[styles.previewBtn, { backgroundColor: previewDark }]}><Text style={{ fontFamily: fonts.bodySemi, fontSize: 12, color: "#FFFFFF" }}>CARD</Text></View>
+            </View>
+          </View>
+        </Section>
+
+        <Section icon="phone" title="Contatti" subtitle="Mostrati nel profilo del cliente (tocca per chiamare, scrivere, navigare)">
+          <Field testID="brand-phone" label="Telefono" value={form.phone} onChange={(v: string) => set({ phone: v })} placeholder="+39 ..." keyboardType="phone-pad" />
+          <Field testID="brand-email" label="Email" value={form.email} onChange={(v: string) => set({ email: v })} placeholder="info@..." keyboardType="email-address" />
+          <Field testID="brand-address" label="Indirizzo" value={form.address} onChange={(v: string) => set({ address: v })} placeholder="Via, Città (Prov.)" />
+          <Field testID="brand-website" label="Sito web" value={form.website} onChange={(v: string) => set({ website: v })} placeholder="https://..." />
+          <Field testID="brand-hours" label="Orari" value={form.hours} onChange={(v: string) => set({ hours: v })} placeholder="Lun–Ven 8:30–18:00" />
+        </Section>
+
+        <Section icon="message-square" title="Testi notifiche" subtitle="Firma aggiunta in fondo a ogni aggiornamento automatico ordine">
+          <Field testID="brand-signature" label="Firma" value={form.notification_signature} onChange={(v: string) => set({ notification_signature: v })} placeholder="es. Il team di Rossi Serramenti" />
+        </Section>
+
+        <Section icon="instagram" title="Social (Offerte)" subtitle="Gli ultimi 10 post di Instagram e Facebook appaiono nella sezione Offerte">
+          <View style={styles.statusRow}>
+            <View style={[styles.statusDot, { backgroundColor: socialForm.connected ? colors.success : colors.warning }]} />
+            <Text style={styles.statusText}>
+              {socialForm.connected ? `Collegato${socialForm.last_sync ? ` · ultimo aggiornamento ${new Date(socialForm.last_sync).toLocaleString("it-IT")}` : ""}` : "Non collegato: l'app mostra post di esempio"}
+            </Text>
+          </View>
+          {socialForm.last_error ? <Text style={styles.errorText}>Ultimo errore: {socialForm.last_error}</Text> : null}
+
+          <Field testID="social-ig" label="Profilo Instagram (nome utente)" value={socialForm.instagram_handle} onChange={(v: string) => setSocialForm({ ...socialForm, instagram_handle: v })} placeholder="es. brianzaserramenti" />
+          <Field testID="social-fb" label="Pagina Facebook (nome utente)" value={socialForm.facebook_handle} onChange={(v: string) => setSocialForm({ ...socialForm, facebook_handle: v })} placeholder="es. brianzaserramenti" />
+
+          <Text style={[styles.label, { marginTop: spacing.lg }]}>Collega con token Meta</Text>
+          <Text style={styles.help}>
+            Genera un token utente da Meta for Developers (Graph API Explorer o Facebook Login for Business) con i permessi pages_show_list, pages_read_engagement e instagram_basic, poi incollalo qui: rileviamo automaticamente Pagina e account Instagram Business.
+          </Text>
+          <TextInput testID="social-token" value={token} onChangeText={setToken} placeholder="Incolla qui il token…" placeholderTextColor={colors.muted} autoCapitalize="none" secureTextEntry style={styles.input} />
+          <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md }}>
+            <Pressable testID="social-connect" onPress={connect} disabled={connecting} style={[styles.smallBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}>
+              {connecting ? <ActivityIndicator color={colors.onBrand} /> : <Text style={[styles.smallBtnText, { color: colors.onBrand }]}>Collega</Text>}
+            </Pressable>
+            {socialForm.connected ? (
+              <Pressable testID="social-test" onPress={testSocial} style={styles.smallBtn}>
+                <Text style={styles.smallBtnText}>Verifica</Text>
+              </Pressable>
+            ) : null}
+            <Pressable testID="social-advanced" onPress={() => setShowAdvanced(!showAdvanced)} style={styles.smallBtn}>
+              <Text style={styles.smallBtnText}>{showAdvanced ? "Nascondi ID" : "ID manuali"}</Text>
+            </Pressable>
+          </View>
+          {showAdvanced && (
+            <>
+              <Field testID="social-page-id" label="ID Pagina Facebook" value={socialForm.meta_page_id} onChange={(v: string) => setSocialForm({ ...socialForm, meta_page_id: v })} placeholder="1234567890" />
+              <Field testID="social-ig-id" label="ID account Instagram Business" value={socialForm.meta_ig_user_id} onChange={(v: string) => setSocialForm({ ...socialForm, meta_ig_user_id: v })} placeholder="1784..." />
+            </>
+          )}
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>Mostra post social nelle Offerte</Text>
+            <Switch testID="social-enabled" value={!!socialForm.enabled} onValueChange={(v) => setSocialForm({ ...socialForm, enabled: v })} trackColor={{ true: colors.brand, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+          </View>
+        </Section>
+
+        <Section icon="package" title="Tipi di prodotto e guide" subtitle="Usati nelle richieste, nella lettura fatture e nelle guide di manutenzione">
+          {form.product_types.map((t, idx) => (
+            <View key={idx} style={styles.typeCard} testID={`brand-type-${idx}`}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
+                <TextInput testID={`brand-type-label-${idx}`} value={t.label} onChangeText={(v) => setType(idx, { label: v, key: t.key || slug(v) })} placeholder="Nome (es. Zanzariera)" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1 }]} />
+                <Pressable testID={`brand-type-remove-${idx}`} onPress={() => removeType(idx)} style={{ padding: spacing.sm }}>
+                  <Feather name="trash-2" size={18} color={colors.error} />
+                </Pressable>
+              </View>
+              <View style={styles.iconRow}>
+                {ICONS.map((ic) => (
+                  <Pressable key={ic} onPress={() => setType(idx, { icon: ic })} style={[styles.iconChip, t.icon === ic && styles.iconChipActive]}>
+                    <Feather name={ic as any} size={16} color={t.icon === ic ? colors.onBrand : colors.onSurface} />
+                  </Pressable>
+                ))}
+              </View>
+              <Field label="Titolo guida" value={t.title} onChange={(v: string) => setType(idx, { title: v })} placeholder={`es. ${t.label || "Prodotto"} in PVC / Alluminio`} />
+              <Field label="Uso corretto (una riga per consiglio)" value={t.usage.join("\n")} onChange={(v: string) => setType(idx, { usage: v.split("\n") })} placeholder={"Apri e chiudi con movimenti morbidi\nNon appendere oggetti pesanti"} multiline />
+              <Field label="Manutenzione (una riga per consiglio)" value={t.maintenance.join("\n")} onChange={(v: string) => setType(idx, { maintenance: v.split("\n") })} placeholder={"Pulisci ogni 2-3 mesi\nLubrifica le cerniere ogni 6 mesi"} multiline />
+            </View>
+          ))}
+          <Pressable testID="brand-type-add" onPress={addType} style={styles.addRow}>
+            <Feather name="plus-circle" size={18} color={colors.brand} />
+            <Text style={styles.addText}>Aggiungi tipo di prodotto</Text>
+          </Pressable>
+        </Section>
+      </ScrollView>
+
+      <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.md }]}>
+        <BrandButton testID="brand-save" title="Salva modifiche" onPress={save} loading={saving} />
+      </View>
+    </KeyboardAvoidingView>
+  );
+}
+
+const styles = StyleSheet.create({
+  header: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingHorizontal: spacing.md, paddingBottom: spacing.sm, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
+  headerTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.onSurface },
+  intro: { fontFamily: fonts.body, fontSize: 13, lineHeight: 19, color: colors.muted, marginBottom: spacing.md },
+  section: { marginTop: spacing.xl, padding: spacing.lg, backgroundColor: colors.surfaceSecondary },
+  sectionHead: { flexDirection: "row", alignItems: "center", gap: spacing.md },
+  sectionIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand },
+  sectionTitle: { fontFamily: fonts.display, fontSize: 22, color: colors.onSurface },
+  sectionSub: { fontFamily: fonts.body, fontSize: 12, color: colors.muted, marginTop: 2 },
+  label: { fontFamily: fonts.bodyMedium, fontSize: 11, color: colors.muted, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 2 },
+  help: { fontFamily: fonts.body, fontSize: 12, lineHeight: 17, color: colors.muted, marginBottom: spacing.sm },
+  input: { borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: spacing.md, fontFamily: fonts.body, fontSize: 15, color: colors.onSurface },
+  imageRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm },
+  imagePreview: { width: 96, height: 64, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
+  uploadBtn: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, height: 44, borderWidth: 1, borderColor: colors.onSurface },
+  uploadText: { fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: colors.onSurface },
+  swatches: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginVertical: spacing.sm },
+  swatch: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "rgba(0,0,0,0.08)" },
+  swatchActive: { borderWidth: 3, borderColor: colors.onSurface },
+  preview: { marginTop: spacing.lg, padding: spacing.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  previewTitle: { fontFamily: fonts.display, fontSize: 24 },
+  previewBtn: { paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+  statusRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginTop: spacing.md },
+  statusDot: { width: 10, height: 10, borderRadius: 5 },
+  statusText: { flex: 1, fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.onSurface },
+  errorText: { fontFamily: fonts.body, fontSize: 12, color: colors.error, marginTop: spacing.xs },
+  smallBtn: { minHeight: 40, paddingHorizontal: spacing.lg, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  smallBtnText: { fontFamily: fonts.bodySemi, fontSize: 12, letterSpacing: 1, textTransform: "uppercase", color: colors.onSurface },
+  switchRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: spacing.lg, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border },
+  switchLabel: { fontFamily: fonts.bodyMedium, fontSize: 14, color: colors.onSurface, flex: 1 },
+  typeCard: { marginTop: spacing.md, padding: spacing.md, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  iconRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: spacing.sm },
+  iconChip: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  iconChipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+  addRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
+  addText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.brand },
+  footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.xl, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+});

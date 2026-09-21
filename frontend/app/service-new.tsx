@@ -7,15 +7,9 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "@/src/api";
+import { useBrand } from "@/src/brand";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
-
-const PRODUCT_TYPES = [
-  { key: "finestra", label: "Finestra" },
-  { key: "portafinestra", label: "Portafinestra" },
-  { key: "pergola", label: "Pergola" },
-  { key: "vetrata", label: "Vetrata" },
-];
 
 const URGENCY = [
   { key: "bassa", label: "Bassa" },
@@ -27,8 +21,10 @@ export default function ServiceNew() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const qc = useQueryClient();
+  const { brand } = useBrand();
+  const PRODUCT_TYPES = brand.product_types;
 
-  const [productType, setProductType] = useState("finestra");
+  const [productType, setProductType] = useState(PRODUCT_TYPES[0]?.key || "finestra");
   const [description, setDescription] = useState("");
   const [urgency, setUrgency] = useState("media");
   const [photoUri, setPhotoUri] = useState<string | null>(null);

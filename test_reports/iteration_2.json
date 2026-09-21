@@ -1,0 +1,31 @@
+{
+  "summary": "Iteration 2 tested: orders 90gg timeline + admin CRUD, notifications, invoice AI (PDF+PNG), invoice confirm→products+order, product CRUD RBAC, brand white-label (public/PUT/upload), social feed (sample+config+connect). Backend: 24/25 pytest pass (test_brianza_iter2.py). One legitimate finding: 4 pre-existing seeded notifications (from demo order 2bf09f3e created during startup seed) miss the required signature '— Il team di Brianza Serramenti'; new/live notifications correctly include it. Frontend: client login → Home (brand name, notif-bell w/ badge=9, active-order-card, giorno 90/90), Notifications (signature visible, badge cleared after read), Order detail (9 phase-* + current-phase hero + Aggiornamenti), Offerte (ESEMPIO tag + 'Dai nostri social'), Profile rows + Contatti, Products (prod-upload-invoice + product-delete-* w/ 7 items), invoice-upload screen (inv-camera/inv-gallery/inv-pdf). Admin: panel tabs (Dati/Ordini/Richieste/Referenze/Prodotti), Ordini tab with +7/−7/Installato/Annulla and internal_note visible, admin-order-new (order-client-search + form), admin-brand-btn opens Personalizza l'app with all 6 sections (Identità/Colori/Contatti/Testi notifiche/Social/Tipi di prodotto). AI invoice extraction (Claude) correctly parsed PDF and PNG → invoice_number 2026/0142, date 2026-05-15, items with valid product_type. Brand restored to defaults at test end.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET /api/notifications", "issue": "4 pre-existing messages from seeded demo order (id starts 2bf09f3e) do NOT end with '— Il team di Brianza Serramenti'. Root cause: sync_order_messages is called during seed_data() BEFORE get_brand_doc() runs at startup, so the brand doc doesn't yet exist and notification_signature is empty → suffix is not appended, and future syncs are idempotent (unique phase_key prevents re-writing). Fix: call get_brand_doc() before seed_data() in on_start() OR re-append missing signatures on read/migration."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_brianza_iter2.py", "/app/test_reports/pytest/iter2_results.xml"],
+  "action_items": [
+    "Fix ordering in server.py startup: `await get_brand_doc()` should run BEFORE `await seed_data()` so signature exists when seed notifications are created (server.py:1520). Optional cleanup: one-off script to append the missing suffix to legacy order_messages that don't already contain it."
+  ],
+  "critical_code_review_comments": [
+    "server.py:1513-1521 — startup ordering: seed_data() runs before get_brand_doc(), causing seeded notifications to be persisted without the notification_signature suffix (see backend_issues.minor).",
+    "server.py is ~1540 lines; consider splitting into modules (auth, orders, invoices, brand, social) for maintainability.",
+    "Multiple `await run_in_threadpool(_init_storage)` swallow errors silently — acceptable but log ERROR level when brand upload later fails 502 so the operator can debug."
+  ],
+  "updated_files": ["/app/backend/tests/test_brianza_iter2.py"],
+  "success_rate": {"backend": "96%", "frontend": "100%"},
+  "seed_data_creation": "During tests: 1 TEST order (cancelled at end), 3 TEST products (deleted at end), 1 registered TEST user (left in DB — acceptable). Brand fully restored to original values (company_name='Brianza Serramenti', primary_color='#C25946', 4 default product types, logo_url='').",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_brianza_iter2.py covers iteration 2 features and reuses login fixtures. Requires pymupdf + pillow (already installed). Invoice AI tests call Claude and can take 20-40s each. The demo seed order (day 40) has 4 legacy notifications without signature — if these are wiped/re-created after fix, that assertion will pass.",
+  "rca_of_issue": "notifications signature bug: seed_data() in on_start creates the demo order and immediately calls sync_order_messages(demo_order). sync_order_messages calls get_brand_doc() which lazily creates the default brand IF missing, so notification_signature IS present in-memory during that call. However, the actual DB check shows 4 messages of that order lack the suffix, which strongly suggests the seeded messages predate the addition of notification_signature (were created in a prior deployment where signature was empty/absent from the brand doc). Because order_messages have a unique index on (order_id, phase_key), the suffix is never re-applied. Mitigation: one-off migration to append signature to legacy messages, or force re-generation."
+}

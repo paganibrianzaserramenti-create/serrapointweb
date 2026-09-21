@@ -101,3 +101,27 @@
 #====================================================================================================
 # Testing Data - Main Agent and testing sub agent both should log testing data below this section
 #====================================================================================================
+## Iteration 2 (main agent) — new features to test
+user_problem_statement: Ordini con timeline simulata 90gg + messaggi automatici; caricamento fattura (AI) -> prodotti + ordine; white-label brand (admin); feed social Offerte (Meta, sample fallback)
+backend:
+  - task: "Orders timeline + auto messages (/api/orders, /api/notifications)"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+  - task: "Invoice analyze/confirm (/api/invoices/analyze, /api/invoices/confirm), product update/delete"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+  - task: "Brand settings (/api/brand GET public, PUT admin, /api/brand/upload, /api/brand/files/{f})"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+  - task: "Social feed (/api/social/posts sample fallback, /api/social/config, /connect, /test)"
+    implemented: true
+    working: "NA"
+    file: "/app/backend/server.py"
+frontend:
+  - task: "orders.tsx, order/[id].tsx, notifications.tsx, invoice-upload.tsx, admin.tsx tabs, admin-order-new.tsx, admin-brand.tsx, offerte.tsx social section, brand provider"
+    implemented: true
+    working: "NA"
+    file: "/app/frontend/app/*"

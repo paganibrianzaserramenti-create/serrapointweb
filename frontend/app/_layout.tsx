@@ -10,6 +10,7 @@ import * as SplashScreen from "expo-splash-screen";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { queryClient } from "@/src/query-client";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { BrandProvider, DEFAULT_BRAND, loadBrand, type Brand } from "@/src/brand";
 import { colors } from "@/src/theme";
 
 LogBox.ignoreAllLogs(true);
@@ -49,25 +50,31 @@ function Gate() {
 
 export default function RootLayout() {
   const [ready, setReady] = useState(false);
+  const [brand, setBrand] = useState<Brand>(DEFAULT_BRAND);
 
   useEffect(() => {
     (async () => {
       try {
+        const b = await loadBrand().catch((e) => {
+          console.warn("Brand load", e);
+          return DEFAULT_BRAND;
+        });
+        setBrand(b);
         await Font.loadAsync({
           CormorantGaramond_500Medium: {
-            uri: "https://fonts.gstatic.com/s/cormorantgaramond/v16/co3YmX5slCNuHLi8bLeY9MK7whWMhyjornFLsS6V7w.ttf",
+            uri: "https://fonts.gstatic.com/s/cormorantgaramond/v21/co3umX5slCNuHLi8bLeY9MK7whWMhyjypVO7abI26QOD_s06GnM.ttf",
           },
           CormorantGaramond_700Bold: {
-            uri: "https://fonts.gstatic.com/s/cormorantgaramond/v16/co3YmX5slCNuHLi8bLeY9MK7whWMhyjorvHIsS6V7w.ttf",
+            uri: "https://fonts.gstatic.com/s/cormorantgaramond/v21/co3umX5slCNuHLi8bLeY9MK7whWMhyjypVO7abI26QOD_hg9GnM.ttf",
           },
           Inter_400Regular: {
-            uri: "https://fonts.gstatic.com/s/inter/v13/UcC73FwrK3iLTeHuS_fvQtMwCp50KnMa1ZL7.ttf",
+            uri: "https://fonts.gstatic.com/s/inter/v20/UcCO3FwrK3iLTeHuS_nVMrMxCp50SjIw2boKoduKmMEVuLyfMZg.ttf",
           },
           Inter_500Medium: {
-            uri: "https://fonts.gstatic.com/s/inter/v13/UcC73FwrK3iLTeHuS_fvQtMwCp50KnMa2ZL7.ttf",
+            uri: "https://fonts.gstatic.com/s/inter/v20/UcCO3FwrK3iLTeHuS_nVMrMxCp50SjIw2boKoduKmMEVuI6fMZg.ttf",
           },
           Inter_600SemiBold: {
-            uri: "https://fonts.gstatic.com/s/inter/v13/UcC73FwrK3iLTeHuS_fvQtMwCp50KnMa25L7.ttf",
+            uri: "https://fonts.gstatic.com/s/inter/v20/UcCO3FwrK3iLTeHuS_nVMrMxCp50SjIw2boKoduKmMEVuGKYMZg.ttf",
           },
         });
       } catch (e) {
@@ -92,9 +99,11 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
           <KeyboardProvider>
-            <AuthProvider>
-              <Gate />
-            </AuthProvider>
+            <BrandProvider initial={brand}>
+              <AuthProvider>
+                <Gate />
+              </AuthProvider>
+            </BrandProvider>
           </KeyboardProvider>
         </QueryClientProvider>
       </SafeAreaProvider>

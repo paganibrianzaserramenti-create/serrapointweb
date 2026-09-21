@@ -87,3 +87,42 @@ export function makeStyles<T extends StyleSheet.NamedStyles<T> | StyleSheet.Name
 }
 
 export const colors = light;
+
+function hexToRgb(hex: string) {
+  const h = hex.replace("#", "");
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function rgbToHex(r: number, g: number, b: number) {
+  return "#" + [r, g, b].map((v) => Math.round(Math.min(255, Math.max(0, v))).toString(16).padStart(2, "0")).join("").toUpperCase();
+}
+export function mix(hex: string, target: string, ratio: number) {
+  const a = hexToRgb(hex);
+  const b = hexToRgb(target);
+  return rgbToHex(a[0] + (b[0] - a[0]) * ratio, a[1] + (b[1] - a[1]) * ratio, a[2] + (b[2] - a[2]) * ratio);
+}
+export function isLight(hex: string) {
+  const [r, g, b] = hexToRgb(hex);
+  return (r * 299 + g * 587 + b * 114) / 1000 > 160;
+}
+
+/** Applica i colori del brand al tema (da chiamare PRIMA del primo render delle schermate). */
+export function applyBrandColors(primary?: string | null, dark?: string | null) {
+  const p = /^#[0-9a-fA-F]{6}$/.test(primary || "") ? (primary as string) : "#C25946";
+  const d = /^#[0-9a-fA-F]{6}$/.test(dark || "") ? (dark as string) : "#2A2624";
+  const onP = isLight(p) ? d : "#FFFFFF";
+  Object.assign(light, {
+    brand: p,
+    onBrand: onP,
+    brandPrimary: p,
+    onBrandPrimary: onP,
+    brandSecondary: mix(p, "#FFFFFF", 0.45),
+    onBrandSecondary: d,
+    brandTertiary: mix(p, "#FFFFFF", 0.82),
+    onBrandTertiary: mix(p, "#000000", 0.25),
+    onSurface: d,
+    onSurfaceSecondary: mix(d, "#FFFFFF", 0.1),
+    onSurfaceTertiary: mix(d, "#FFFFFF", 0.2),
+    surfaceInverse: d,
+    onWarning: d,
+  });
+}

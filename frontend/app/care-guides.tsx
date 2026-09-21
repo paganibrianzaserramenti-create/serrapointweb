@@ -5,21 +5,17 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/src/api";
+import { useBrand } from "@/src/brand";
 import { colors, fonts, spacing } from "@/src/theme";
-
-const TYPES = [
-  { key: "finestra", label: "Finestre" },
-  { key: "portafinestra", label: "Portefinestre" },
-  { key: "pergola", label: "Pergole" },
-  { key: "vetrata", label: "Vetrate" },
-];
 
 export default function CareGuides() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { brand } = useBrand();
+  const TYPES = brand.product_types;
   const params = useLocalSearchParams<{ type?: string }>();
   const { data } = useQuery({ queryKey: ["care"], queryFn: api.careGuides });
-  const [active, setActive] = useState<string>(params.type || "finestra");
+  const [active, setActive] = useState<string>(params.type || TYPES[0]?.key || "finestra");
 
   useEffect(() => {
     if (params.type) setActive(String(params.type));
@@ -58,7 +54,11 @@ export default function CareGuides() {
             <Text style={styles.eyebrow}>Guida</Text>
             <Text style={styles.title}>{guide.title}</Text>
 
-            <Text style={styles.sectionH}>Uso corretto</Text>
+            {guide.usage.length === 0 && guide.maintenance.length === 0 && (
+              <Text style={{ color: colors.muted, fontFamily: fonts.body }}>Nessuna guida disponibile per questo prodotto.</Text>
+            )}
+
+            {guide.usage.length > 0 && <Text style={styles.sectionH}>Uso corretto</Text>}
             {guide.usage.map((t: string, i: number) => (
               <View key={i} style={styles.item}>
                 <Feather name="check" size={16} color={colors.brand} />
@@ -66,7 +66,7 @@ export default function CareGuides() {
               </View>
             ))}
 
-            <Text style={styles.sectionH}>Manutenzione consigliata</Text>
+            {guide.maintenance.length > 0 && <Text style={styles.sectionH}>Manutenzione consigliata</Text>}
             {guide.maintenance.map((t: string, i: number) => (
               <View key={i} style={styles.item}>
                 <Feather name="tool" size={16} color={colors.brand} />
