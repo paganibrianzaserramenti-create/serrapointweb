@@ -1,0 +1,159 @@
+{
+  "app_name": "Brianza Serramenti",
+  "personality": "3 Editorial Mobile",
+  "personality_one_liner": "An elegant, premium, and trustworthy editorial experience that highlights Italian architectural craftsmanship and exclusive customer care.",
+  "color": {
+    "surface": "#F9F8F6",
+    "onSurface": "#2A2624",
+    "surfaceSecondary": "#F1EFEA",
+    "onSurfaceSecondary": "#3A3532",
+    "surfaceTertiary": "#E5E1DA",
+    "onSurfaceTertiary": "#4A4541",
+    "surfaceInverse": "#2A2624",
+    "onSurfaceInverse": "#F9F8F6",
+    "brand": "#C25946",
+    "onBrand": "#FFFFFF",
+    "brandPrimary": "#C25946",
+    "onBrandPrimary": "#FFFFFF",
+    "brandSecondary": "#E8A296",
+    "onBrandSecondary": "#2A2624",
+    "brandTertiary": "#F4DBD7",
+    "onBrandTertiary": "#993B2B",
+    "success": "#4A5D23",
+    "onSuccess": "#FFFFFF",
+    "warning": "#D4A373",
+    "onWarning": "#2A2624",
+    "error": "#9B2C2C",
+    "onError": "#FFFFFF",
+    "info": "#6B705C",
+    "onInfo": "#FFFFFF",
+    "border": "#E5E1DA",
+    "borderStrong": "#CFC9C0",
+    "divider": "#E5E1DA",
+    "muted": "#7A736E"
+  },
+  "typography": {
+    "displayFontFamily": "Cormorant Garamond",
+    "textFontFamily": "Satoshi",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous magazine-like spacing. Avoid dense card clusters; let the typography and imagery breathe.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 0,
+    "md": 0,
+    "lg": 4,
+    "pill": 999
+  },
+  "shadow_tier": "0",
+  "navigation": "bottom_tabs",
+  "icon_set": "Feather",
+  "glassmorphism": {
+    "enabled": "false",
+    "do's": [
+      "Use solid surface or surfaceSecondary with editorial dividers."
+    ],
+    "dont's": [
+      "Avoid blur and glass completely to maintain the Editorial, paper-like elegance."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-glass-effect",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Home",
+      "purpose": "A premium dashboard welcoming the customer, highlighting their active maintenance contract status, and offering quick actions.",
+      "states": {
+        "loading": "Centered minimalist spinner in terracotta.",
+        "empty": "No active contract - elegant illustration of a window with a 'Contact us to renew' CTA.",
+        "error": "Failed to load dashboard, graceful retry button."
+      },
+      "layout": "Hero image (vetrata interior) at the top with a gradient scrim and the user's Contract Status overlaid in Cormorant Garamond. Below it, a full-width section with generous vertical padding containing 'Quick Actions' (Service Request, Referrals) as elegant list rows with chevrons, not chunky cards. Use 1px borders as dividers."
+    },
+    {
+      "name": "Service Request",
+      "purpose": "Allow users to request technical support, upload photos of damage, and receive AI-powered initial diagnosis.",
+      "states": {
+        "loading": "Analyzing image with AI... (Subtle pulsing state)",
+        "empty": "Initial state of the form before filling.",
+        "error": "Error analyzing photo. Prompt to try again."
+      },
+      "layout": "Editorial form design. Labels above inputs in Satoshi. A large, elegant touch target for photo upload with dashed 1px border. Once photo is uploaded, display AI diagnosis in a brandTertiary tinted block with onBrandTertiary text. Sticky 'Submit Request' button at the bottom."
+    },
+    {
+      "name": "Referrals",
+      "purpose": "Encourage users to refer friends and track their earned rewards.",
+      "states": {
+        "loading": "Loading referral history...",
+        "empty": "No referrals yet. Large hero image of an Italian villa with a 'Start Sharing' CTA.",
+        "error": "Could not load referral data."
+      },
+      "layout": "Top half is a visually rich banner displaying the reward offer. Bottom half is a clean, single-column list of referred friends and their status (Pending, Completed). Status badges use muted editorial tones (e.g., surfaceTertiary for pending, success for completed)."
+    },
+    {
+      "name": "Promotions",
+      "purpose": "Showcase exclusive offers for maintenance customers.",
+      "states": {
+        "loading": "Loading exclusive offers...",
+        "empty": "No current promotions. Check back later.",
+        "error": "Failed to load promotions."
+      },
+      "layout": "Magazine layout. Stacked full-width images with gradient scrims and large serif titles overlaying the images. No traditional floating cards. Images touch the edges (full-bleed) with text positioned in the bottom 30% of the image."
+    },
+    {
+      "name": "Profile",
+      "purpose": "Manage account details, view maintenance contract expiration, and past service history.",
+      "states": {
+        "loading": "Loading profile details...",
+        "empty": "N/A",
+        "error": "Failed to load profile."
+      },
+      "layout": "Header with user name in serif. Clean, 1px divided list rows for 'Contract Details', 'Service History', 'Language Options', and 'Logout'. Minimalist and utilitarian."
+    }
+  ],
+  "images": {
+    "hero_home": {
+      "url": "https://images.pexels.com/photos/5563471/pexels-photo-5563471.jpeg",
+      "alt": "Modern lounge terrace with glass vetrata and pool"
+    },
+    "service_request_bg": {
+      "url": "https://images.pexels.com/photos/5691503/pexels-photo-5691503.jpeg",
+      "alt": "Craftsman repairing a premium window"
+    },
+    "referral_hero": {
+      "url": "https://images.pexels.com/photos/38217526/pexels-photo-38217526.jpeg",
+      "alt": "Beautiful Italian villa in Lombardia"
+    }
+  },
+  "instructions_to_main_agent": [
+    "Adhere strictly to the Editorial Mobile (3) personality. Do NOT use heavy shadows, rounded cards (keep radius to 0 or 4px max), or generic glassmorphism.",
+    "Use Cormorant Garamond for all headings and large text, and Satoshi for body and UI labels. Let size carry the hierarchy.",
+    "Any text placed over images MUST have a top-to-bottom vertical gradient scrim (transparent to surfaceInverse) to ensure readability.",
+    "Use 1px or 0.5px subtle borders (using the 'border' token) to separate list items and sections, avoiding card-in-a-box layouts.",
+    "The primary CTA buttons should be solid 'brand' (Terracotta) with 'onBrand' text, sticky at the bottom of forms/scrollable areas where appropriate."
+  ]
+}
