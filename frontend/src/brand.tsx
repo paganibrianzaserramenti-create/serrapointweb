@@ -2,7 +2,8 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { api } from "./api";
 import { applyBrandColors } from "./theme";
 
-export type ProductType = { key: string; label: string; icon?: string; title?: string; usage: string[]; maintenance: string[] };
+export type ProductType = { key: string; label: string; icon?: string; title?: string; usage: string[]; maintenance: string[]; maintenance_interval_months?: number };
+export type OrderPhase = { key: string; day: number; title: string; body: string; icon?: string };
 
 export type Brand = {
   company_name: string;
@@ -19,6 +20,7 @@ export type Brand = {
   hours: string;
   notification_signature: string;
   product_types: ProductType[];
+  order_phases: OrderPhase[];
 };
 
 export const DEFAULT_BRAND: Brand = {
@@ -35,6 +37,7 @@ export const DEFAULT_BRAND: Brand = {
   website: "",
   hours: "",
   notification_signature: "",
+  order_phases: [],
   product_types: [
     { key: "finestra", label: "Finestra", icon: "layout", usage: [], maintenance: [] },
     { key: "portafinestra", label: "Portafinestra", icon: "columns", usage: [], maintenance: [] },

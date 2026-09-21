@@ -58,6 +58,31 @@ def now_utc() -> datetime:
     return datetime.now(timezone.utc)
 
 
+# ------------------- Push notifications (Emergent managed relay) -------------------
+import httpx as _httpx
+
+PUSH_BASE_URL = "https://integrations.emergentagent.com"
+PUSH_KEY = os.environ.get("EMERGENT_PUSH_KEY", "placeholder")
+_push_client = _httpx.AsyncClient(base_url=PUSH_BASE_URL, headers={"X-Push-Key": PUSH_KEY}, timeout=10.0)
+
+
+async def send_push(recipients: List[str], data: dict, idempotency_key: Optional[str] = None) -> None:
+    """Invia una push ai user_id indicati. Non solleva mai: il fallimento non blocca l'operazione principale."""
+    if not recipients or "title" not in data or "message" not in data:
+        return
+    payload: dict = {"recipients": recipients[:100], "data": data}
+    if idempotency_key:
+        payload["$idempotency_key"] = idempotency_key
+    try:
+        resp = await _push_client.post("/api/v1/push/trigger", json=payload)
+        if resp.status_code == 401:
+            logger.warning("Push: EMERGENT_PUSH_KEY mancante o non valida")
+        elif resp.status_code >= 400:
+            logger.warning(f"Push: errore provider {resp.status_code}")
+    except Exception as e:
+        logger.warning(f"Push failed (non-blocking): {e}")
+
+
 def make_id() -> str:
     return str(uuid.uuid4())
 
@@ -233,6 +258,20 @@ class ProductTypeIn(BaseModel):
     title: Optional[str] = ""
     usage: List[str] = []
     maintenance: List[str] = []
+    maintenance_interval_months: int = Field(default=6, ge=0, le=60)  # 0 = nessun promemoria
+
+
+class OrderPhaseIn(BaseModel):
+    key: str
+    day: int = Field(ge=0, le=365)
+    title: str = Field(min_length=1, max_length=80)
+    body: str = Field(min_length=1, max_length=600)
+    icon: Optional[str] = None
+
+
+class RegisterPushIn(BaseModel):
+    platform: str
+    device_token: str
 
 
 class BrandIn(BaseModel):
@@ -250,6 +289,7 @@ class BrandIn(BaseModel):
     hours: Optional[str] = None
     notification_signature: Optional[str] = None
     product_types: Optional[List[ProductTypeIn]] = None
+    order_phases: Optional[List[OrderPhaseIn]] = None
 
 
 class BrandUploadIn(BaseModel):
@@ -340,6 +380,22 @@ async def refresh(payload: RefreshIn):
 @api.get("/auth/me")
 async def me(u=Depends(get_current_user)):
     return public_user(u)
+
+
+@api.post("/register-push", status_code=201)
+async def register_push(payload: RegisterPushIn, u=Depends(get_current_user)):
+    body = {"user_id": u["id"], "platform": payload.platform, "device_token": payload.device_token}
+    try:
+        resp = await _push_client.post("/api/v1/push/users/register", json=body)
+    except Exception:
+        raise HTTPException(502, "Push provider non raggiungibile")
+    if resp.status_code == 401:
+        raise HTTPException(500, "EMERGENT_PUSH_KEY mancante o non valida")
+    if resp.status_code >= 500:
+        raise HTTPException(502, "Push provider non disponibile")
+    if resp.status_code >= 400:
+        raise HTTPException(400, "Registrazione push rifiutata")
+    return {"status": "registered"}
 
 
 # ------------------- Service Requests -------------------
@@ -516,6 +572,13 @@ async def list_products(u=Depends(get_current_user)):
     q = {} if u["role"] == "admin" else {"user_id": u["id"]}
     cur = db.products.find(q, {"_id": 0}).sort("created_at", -1)
     items = await cur.to_list(500)
+    brand = await get_brand_doc()
+    intervals = {t["key"]: int(t.get("maintenance_interval_months", 6) or 0) for t in brand["product_types"]}
+    today = now_utc().date()
+    for p in items:
+        due = next_maintenance(p.get("installed_at", ""), intervals.get(p["product_type"], 0))
+        p["next_maintenance"] = due.isoformat() if due else None
+        p["maintenance_due"] = bool(due and due - timedelta(days=MAINT_ADVANCE_DAYS) <= today)
     if u["role"] == "admin":
         names: dict = {}
         for p in items:
@@ -707,7 +770,7 @@ async def confirm_invoice(payload: InvoiceConfirmIn, u=Depends(get_current_user)
         }
         await db.orders.insert_one(order)
         await sync_order_messages(order)
-        order_view_out = order_view(order)
+        order_view_out = await order_view(order)
 
     await db.invoices.insert_one({
         "id": invoice_id,
@@ -836,6 +899,10 @@ async def get_brand_doc() -> dict:
         b["updated_at"] = now_utc().isoformat()
         await db.brand.insert_one(dict(b))
         b.pop("_id", None)
+    if not b.get("order_phases"):
+        b["order_phases"] = [dict(p) for p in ORDER_PHASES]
+    for t in b.get("product_types", []):
+        t.setdefault("maintenance_interval_months", 6)
     return b
 
 
@@ -894,6 +961,14 @@ async def update_brand(payload: BrandIn, _=Depends(require_admin)):
         if not cleaned:
             raise HTTPException(400, "Serve almeno un tipo di prodotto")
         update["product_types"] = cleaned
+    if "order_phases" in update:
+        valid_keys = {p["key"] for p in ORDER_PHASES}
+        phases = [p for p in update["order_phases"] if p["key"] in valid_keys]
+        if len({p["key"] for p in phases}) != len(ORDER_PHASES):
+            raise HTTPException(400, "Devono essere presenti tutte le fasi dell'ordine")
+        if min(p["day"] for p in phases) != 0:
+            raise HTTPException(400, "La prima fase deve iniziare al giorno 0")
+        update["order_phases"] = [{k: v for k, v in p.items() if v is not None} for p in sorted(phases, key=lambda p: p["day"])]
     update["updated_at"] = now_utc().isoformat()
     await db.brand.update_one({"id": "brand"}, {"$set": update})
     return await get_brand()
@@ -1195,14 +1270,22 @@ COMPLETED_MSG = {
 }
 
 
-def order_view(o: dict) -> dict:
+def brand_phases(brand: dict) -> List[dict]:
+    """Fasi ordine personalizzate dal brand (fallback alle fasi di default)."""
+    custom = {p["key"]: p for p in (brand.get("order_phases") or [])}
+    phases = [{**p, **{k: v for k, v in custom.get(p["key"], {}).items() if v not in (None, "")}} for p in ORDER_PHASES]
+    return sorted(phases, key=lambda p: p["day"])
+
+
+async def order_view(o: dict) -> dict:
+    brand = await get_brand_doc()
     start = date.fromisoformat(o["purchase_date"])
     dur = o.get("duration_days", 90)
     elapsed = (now_utc().date() - start).days
     completed = o["status"] == "completato"
     phases = []
     current_idx = 0
-    for i, p in enumerate(ORDER_PHASES):
+    for i, p in enumerate(brand_phases(brand)):
         d = round(p["day"] * dur / 90)
         reached = completed or elapsed >= d
         if reached:
@@ -1226,7 +1309,7 @@ async def sync_order_messages(o: dict) -> None:
     """Crea i messaggi automatici per tutte le fasi raggiunte ma non ancora notificate."""
     if o["status"] == "annullato":
         return
-    view = order_view(o)
+    view = await order_view(o)
     existing = {m["phase_key"] async for m in db.order_messages.find({"order_id": o["id"]}, {"_id": 0, "phase_key": 1})}
     brand = await get_brand_doc()
     sig = (brand.get("notification_signature") or "").strip()
@@ -1249,11 +1332,73 @@ async def sync_order_messages(o: dict) -> None:
         })
     if new_msgs:
         await db.order_messages.insert_many(new_msgs)
+        # Push solo per i messaggi "freschi" (fase raggiunta oggi), non per il backfill storico
+        fresh = [m for m in new_msgs if m["created_at"] >= (now_utc() - timedelta(hours=24)).isoformat()]
+        for m in fresh:
+            await send_push([o["user_id"]], {"title": m["title"], "message": m["body"].split("\n\n—")[0], "action_url": f"/order/{o['id']}"},
+                            idempotency_key=f"{o['id']}-{m['phase_key']}")
+
+
+def add_months(d: date, months: int) -> date:
+    y, m = divmod(d.month - 1 + months, 12)
+    y += d.year
+    m += 1
+    last = [31, 29 if y % 4 == 0 and (y % 100 != 0 or y % 400 == 0) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1]
+    return date(y, m, min(d.day, last))
+
+
+def next_maintenance(installed_at: str, interval_months: int) -> Optional[date]:
+    """Prossima scadenza di manutenzione (>= oggi - 30gg) a partire dalla data di installazione."""
+    if not installed_at or not interval_months:
+        return None
+    try:
+        start = date.fromisoformat(installed_at[:10])
+    except ValueError:
+        return None
+    today = now_utc().date()
+    due = add_months(start, interval_months)
+    while due < today - timedelta(days=30):
+        due = add_months(due, interval_months)
+    return due
+
+
+MAINT_ADVANCE_DAYS = 7
+
+
+async def sync_maintenance_reminders(user_id: Optional[str] = None) -> None:
+    """Crea (e invia push) il promemoria manutenzione quando mancano <= 7 giorni alla scadenza."""
+    brand = await get_brand_doc()
+    intervals = {t["key"]: int(t.get("maintenance_interval_months", 6) or 0) for t in brand["product_types"]}
+    labels = {t["key"]: t["label"] for t in brand["product_types"]}
+    sig = (brand.get("notification_signature") or "").strip()
+    suffix = f"\n\n— {sig}" if sig else ""
+    q = {"installed_at": {"$nin": ["", None]}}
+    if user_id:
+        q["user_id"] = user_id
+    today = now_utc().date()
+    async for p in db.products.find(q, {"_id": 0}):
+        due = next_maintenance(p.get("installed_at", ""), intervals.get(p["product_type"], 0))
+        if not due or due - timedelta(days=MAINT_ADVANCE_DAYS) > today:
+            continue
+        key = f"maint-{p['id']}-{due.isoformat()}"
+        if await db.order_messages.find_one({"phase_key": key}, {"_id": 0, "id": 1}):
+            continue
+        where = f" ({p['location']})" if p.get("location") else ""
+        title = f"Manutenzione consigliata: {p['name']}"
+        body = (f"È il momento della manutenzione periodica di {labels.get(p['product_type'], p['product_type'])} {p['name']}{where}, "
+                f"prevista per il {due.strftime('%d/%m/%Y')}. Trovi i consigli nella guida d'uso e manutenzione oppure richiedi un intervento dall'app.")
+        await db.order_messages.insert_one({
+            "id": make_id(), "order_id": None, "kind": "maintenance", "product_id": p["id"], "product_type": p["product_type"],
+            "user_id": p["user_id"], "order_title": p["name"], "phase_key": key, "title": title, "body": body + suffix,
+            "icon": "tool", "read": False, "created_at": now_utc().isoformat(), "due_date": due.isoformat(),
+        })
+        await send_push([p["user_id"]], {"title": title, "message": body, "action_url": f"/care-guides?type={p['product_type']}"}, idempotency_key=key)
 
 
 async def sync_all_orders() -> None:
     async for o in db.orders.find({"status": {"$ne": "annullato"}}, {"_id": 0}):
         await sync_order_messages(o)
+    await sync_maintenance_reminders()
 
 
 async def order_message_loop() -> None:
@@ -1272,7 +1417,7 @@ async def list_orders(u=Depends(get_current_user)):
     if u["role"] != "admin":
         for o in items:
             await sync_order_messages(o)
-    views = [order_view(o) for o in items]
+    views = [await order_view(o) for o in items]
     if u["role"] == "admin":
         for v, o in zip(views, items):
             v["internal_note"] = o.get("internal_note", "")
@@ -1287,7 +1432,7 @@ async def get_order(order_id: str, u=Depends(get_current_user)):
     if u["role"] != "admin" and o["user_id"] != u["id"]:
         raise HTTPException(403, "Non autorizzato")
     await sync_order_messages(o)
-    view = order_view(o)
+    view = await order_view(o)
     view["messages"] = await db.order_messages.find({"order_id": order_id}, {"_id": 0}).sort("created_at", -1).to_list(50)
     if u["role"] == "admin":
         view["internal_note"] = o.get("internal_note", "")
@@ -1318,7 +1463,7 @@ async def create_order(payload: OrderIn, _=Depends(require_admin)):
     }
     await db.orders.insert_one(doc)
     await sync_order_messages(doc)
-    view = order_view(doc)
+    view = await order_view(doc)
     view["internal_note"] = doc["internal_note"]
     return view
 
@@ -1338,7 +1483,13 @@ async def update_order(order_id: str, payload: OrderUpdate, _=Depends(require_ad
         await db.orders.update_one({"id": order_id}, {"$set": update})
         o.update(update)
         await sync_order_messages(o)
-    view = order_view(o)
+        if update.get("status") == "completato" and o.get("invoice_id"):
+            # I prodotti della fattura risultano installati oggi -> parte il calendario manutenzione
+            await db.products.update_many(
+                {"invoice_id": o["invoice_id"], "installed_at": {"$in": ["", None]}},
+                {"$set": {"installed_at": now_utc().date().isoformat()}},
+            )
+    view = await order_view(o)
     view["internal_note"] = o.get("internal_note", "")
     return view
 
@@ -1347,6 +1498,7 @@ async def update_order(order_id: str, payload: OrderUpdate, _=Depends(require_ad
 async def list_notifications(u=Depends(get_current_user)):
     async for o in db.orders.find({"user_id": u["id"], "status": {"$ne": "annullato"}}, {"_id": 0}):
         await sync_order_messages(o)
+    await sync_maintenance_reminders(u["id"])
     items = await db.order_messages.find({"user_id": u["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {"items": items, "unread_count": sum(1 for m in items if not m.get("read"))}
 

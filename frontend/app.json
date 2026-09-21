@@ -21,7 +21,11 @@
         "backgroundColor": "#F9F8F6"
       },
       "package": "com.emergent.windowcareapp.pzkpil",
-      "permissions": ["android.permission.CAMERA", "android.permission.READ_EXTERNAL_STORAGE"]
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.READ_EXTERNAL_STORAGE"
+      ],
+      "googleServicesFile": "./google-services.json"
     },
     "web": {
       "bundler": "metro",
@@ -50,6 +54,12 @@
         {
           "cameraPermission": "Foto per diagnosi guasto serramenti",
           "photosPermission": "Allega foto alla richiesta di assistenza"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#C25946"
         }
       ]
     ],

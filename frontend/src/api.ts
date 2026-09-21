@@ -132,4 +132,6 @@ export const api = {
   updateSocialConfig: (b: any) => apiFetch("/social/config", { method: "PUT", body: JSON.stringify(b) }),
   socialConnect: (b: any) => apiFetch("/social/connect", { method: "POST", body: JSON.stringify(b) }),
   socialTest: () => apiFetch("/social/test", { method: "POST" }),
+
+  registerPush: (b: any) => apiFetch("/register-push", { method: "POST", body: JSON.stringify(b) }),
 };

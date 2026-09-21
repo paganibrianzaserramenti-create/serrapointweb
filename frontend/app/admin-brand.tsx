@@ -7,7 +7,7 @@ import { Image } from "expo-image";
 import * as ImagePicker from "expo-image-picker";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/src/api";
-import { useBrand, assetUrl, type Brand, type ProductType } from "@/src/brand";
+import { useBrand, assetUrl, type Brand, type ProductType, type OrderPhase } from "@/src/brand";
 import { colors, fonts, spacing, isLight, mix } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
 
@@ -135,6 +135,8 @@ export default function AdminBrand() {
     if (!HEX.test(form.primary_color) || !HEX.test(form.dark_color)) return Alert.alert("Colore non valido", "Usa il formato #RRGGBB.");
     const types = form.product_types.map((t) => ({ ...t, key: t.key || slug(t.label), title: t.title || t.label })).filter((t) => t.label.trim());
     if (!types.length) return Alert.alert("Prodotti", "Serve almeno un tipo di prodotto.");
+    if (form.order_phases.some((p) => !p.title.trim() || !p.body.trim())) return Alert.alert("Fasi ordine", "Ogni fase deve avere titolo e messaggio.");
+    if (form.order_phases.length && Math.min(...form.order_phases.map((p) => p.day)) !== 0) return Alert.alert("Fasi ordine", "La prima fase deve iniziare al giorno 0.");
     setSaving(true);
     try {
       const { logo_url, hero_image_url, ...rest } = form as any;
@@ -282,7 +284,27 @@ export default function AdminBrand() {
           </View>
         </Section>
 
-        <Section icon="package" title="Tipi di prodotto e guide" subtitle="Usati nelle richieste, nella lettura fatture e nelle guide di manutenzione">
+        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase (su un percorso base di 90 giorni; si adatta in proporzione se l'ordine ha una durata diversa)">
+          {[...form.order_phases].sort((a, b) => a.day - b.day).map((p) => {
+            const idx = form.order_phases.findIndex((x) => x.key === p.key);
+            const setPhase = (patch: Partial<OrderPhase>) => set({ order_phases: form.order_phases.map((x, i) => (i === idx ? { ...x, ...patch } : x)) });
+            return (
+              <View key={p.key} style={styles.typeCard} testID={`brand-phase-${p.key}`}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
+                  <View style={styles.phaseIcon}><Feather name={(p.icon || "circle") as any} size={16} color={colors.onBrand} /></View>
+                  <TextInput testID={`brand-phase-title-${p.key}`} value={p.title} onChangeText={(v) => setPhase({ title: v })} placeholder="Titolo fase" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1, minWidth: 0 }]} />
+                  <View style={styles.dayBox}>
+                    <Text style={styles.dayLabel}>Giorno</Text>
+                    <TextInput testID={`brand-phase-day-${p.key}`} value={String(p.day)} onChangeText={(v) => setPhase({ day: Math.max(0, Math.min(365, parseInt(v.replace(/\D/g, ""), 10) || 0)) })} keyboardType="number-pad" style={styles.dayInput} maxLength={3} />
+                  </View>
+                </View>
+                <TextInput testID={`brand-phase-body-${p.key}`} value={p.body} onChangeText={(v) => setPhase({ body: v })} placeholder="Messaggio inviato al cliente" placeholderTextColor={colors.muted} multiline numberOfLines={4} style={[styles.input, { minHeight: 96, textAlignVertical: "top", marginTop: spacing.sm }]} />
+              </View>
+            );
+          })}
+        </Section>
+
+        <Section icon="package" title="Tipi di prodotto e guide" subtitle="Usati nelle richieste, nella lettura fatture, nelle guide e nei promemoria di manutenzione">
           {form.product_types.map((t, idx) => (
             <View key={idx} style={styles.typeCard} testID={`brand-type-${idx}`}>
               <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.sm }}>
@@ -297,6 +319,16 @@ export default function AdminBrand() {
                     <Feather name={ic as any} size={16} color={t.icon === ic ? colors.onBrand : colors.onSurface} />
                   </Pressable>
                 ))}
+              </View>
+              <View style={{ marginTop: spacing.md }}>
+                <Text style={styles.label}>Promemoria manutenzione ogni</Text>
+                <View style={styles.iconRow}>
+                  {[0, 3, 6, 12, 24].map((m) => (
+                    <Pressable key={m} testID={`brand-type-interval-${idx}-${m}`} onPress={() => setType(idx, { maintenance_interval_months: m })} style={[styles.intervalChip, (t.maintenance_interval_months ?? 6) === m && styles.iconChipActive]}>
+                      <Text style={[styles.intervalText, (t.maintenance_interval_months ?? 6) === m && { color: colors.onBrand }]}>{m === 0 ? "Mai" : `${m} mesi`}</Text>
+                    </Pressable>
+                  ))}
+                </View>
               </View>
               <Field label="Titolo guida" value={t.title} onChange={(v: string) => setType(idx, { title: v })} placeholder={`es. ${t.label || "Prodotto"} in PVC / Alluminio`} />
               <Field label="Uso corretto (una riga per consiglio)" value={t.usage.join("\n")} onChange={(v: string) => setType(idx, { usage: v.split("\n") })} placeholder={"Apri e chiudi con movimenti morbidi\nNon appendere oggetti pesanti"} multiline />
@@ -351,6 +383,12 @@ const styles = StyleSheet.create({
   iconRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: spacing.sm },
   iconChip: { width: 36, height: 36, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   iconChipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
+  intervalChip: { height: 36, paddingHorizontal: spacing.md, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  intervalText: { fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.onSurface },
+  phaseIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand },
+  dayBox: { alignItems: "center", width: 56, flexShrink: 0 },
+  dayLabel: { fontFamily: fonts.bodyMedium, fontSize: 9, letterSpacing: 1, textTransform: "uppercase", color: colors.muted },
+  dayInput: { width: 52, textAlign: "center", fontFamily: fonts.bodySemi, fontSize: 16, color: colors.onSurface, borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: 4 },
   addRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
   addText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.brand },
   footer: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.xl, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },

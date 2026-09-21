@@ -86,6 +86,12 @@ export default function Products() {
                 {item.model ? <Text style={styles.meta}>Modello: {item.model}</Text> : null}
                 {item.location ? <Text style={styles.meta}>Posizione: {item.location}</Text> : null}
                 {item.installed_at ? <Text style={styles.meta}>Installato: {item.installed_at}</Text> : null}
+                {item.next_maintenance ? (
+                  <Text style={[styles.meta, item.maintenance_due && { color: colors.brand, fontFamily: fonts.bodyMedium }]}>
+                    {item.maintenance_due ? "Manutenzione consigliata ora · " : "Prossima manutenzione: "}
+                    {new Date(item.next_maintenance).toLocaleDateString("it-IT", { day: "numeric", month: "long", year: "numeric" })}
+                  </Text>
+                ) : null}
                 {item.invoice_number ? <Text style={styles.meta}>Fattura n. {item.invoice_number}</Text> : null}
               </View>
               <Pressable testID={`product-delete-${item.id}`} onPress={() => confirmDelete(item)} style={{ padding: spacing.sm }} hitSlop={8}>

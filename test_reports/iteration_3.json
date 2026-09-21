@@ -1,0 +1,26 @@
+{
+  "summary": "Iteration 3 tested: (A) Fasi ordine personalizzabili via brand (order_phases with 9 elements incl. key/day/title/body/icon; PUT validation for missing phases 400 / day!=0 400 / empty title 422; per-order phases override applied in order_view for 90-day orders); (B) promemoria manutenzione automatici (products expose next_maintenance and maintenance_due; seed 2024-04-12+6mo → 2026-10-12; interval 0 disables reminder; product with installed_at ~ 6 months - 3 days ago produces one maintenance notification (kind='maintenance', title 'Manutenzione consigliata: <name>', due_date, unread) and does NOT duplicate on second GET; product.maintenance_due True); (C) POST /api/register-push returns 500 with detail about EMERGENT_PUSH_KEY in dev (placeholder), 401 without auth — expected. Regression OK on /api/orders (list/detail/create) and /api/notifications. Backend 18/18 pytest pass. Frontend web (390x844): admin login → home → 'Apri Pannello Amministratore' (admin-entry) → admin-brand-btn → 'Personalizza l'app' with 'Fasi del tracciamento ordine' section rendering 9/9 brand-phase-<key> cards with brand-phase-title-<key>/brand-phase-day-<key>/brand-phase-body-<key> inputs; brand-type-interval-0-6 chip present; no horizontal overflow (scrollWidth==clientWidth==390). Modified 'progettazione' title to 'Disegni esecutivi', tapped brand-save, verified via GET /api/brand (title updated), restored to 'Progettazione tecnica'. Client login → I miei prodotti: seed products with installed_at=2024-04-12 correctly display 'Prossima manutenzione: 12 ottobre 2026' (2 items) and 'Prossima manutenzione: 20 novembre 2026' for pergola (2024-05-20); Notifiche list loads with existing order messages (no maintenance msg present as no product is currently within 7 days of due — seed dues are 2026-10-12 / 2026-11-20 from today 2026-09-21). Note: TEST notifications from iter2 canceled order still appear in demo client history (were persisted before cancellation) — acceptable.",
+  "backend_issues": {
+    "critical": [],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_brianza_iter3.py", "/app/test_reports/pytest/iter3_results.xml"],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "server.py has grown to ~1693 lines; consider splitting into modules (auth, orders, brand, maintenance, push) — pre-existing recommendation.",
+    "notifications list route (/api/notifications) does sync_order_messages for every user order AND sync_maintenance_reminders on every read; may be heavy on scale. Consider batching or a cheaper 'has-due' pre-check before entering the loop. Non-blocking today.",
+    "products PUT model (ProductUpdateIn) does not include installed_at and silently ignores it (no 422). This is intentional but confirm the Pydantic model uses model_config=ConfigDict(extra='ignore') vs 'forbid' consistently — currently accepts and drops the field."
+  ],
+  "updated_files": ["/app/backend/tests/test_brianza_iter3.py", "/app/test_reports/iteration_3.json", "/app/test_reports/pytest/iter3_results.xml"],
+  "success_rate": {"backend": "100%", "frontend": "100%"},
+  "seed_data_creation": "During tests: created & cleaned 2 TEST products (no installed / installed via PUT — both deleted); inserted 1 TEST maintenance product directly in Mongo (deleted at end with its message); 1 admin-created TEST order (cancelled at end). Brand fully restored: order_phases back to original snapshot; product_types 'finestra' interval restored to 6.",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "test_brianza_iter3.py covers iter3 features (order_phases custom, maintenance, register-push). Requires motor (for direct Mongo insert of due-soon product). MONGO_URL/DB_NAME hardcoded to local values to match backend/.env; adjust if env changes. Push relay endpoint returns 500 by design when EMERGENT_PUSH_KEY=placeholder — this is expected in dev and validated by the test."
+}

@@ -45,9 +45,20 @@ App mobile per **Brianza Serramenti** (Lombardia, Italia), azienda che vende fin
 - `GET /api/brand` pubblico; `PUT /api/brand` admin; `POST /api/brand/upload`; `GET /api/brand/files/{f}`
 - Frontend: `src/brand.tsx` (BrandProvider, `useBrand`, `assetUrl`), `applyBrandColors` in `theme.ts` muta i colori prima del primo render (cambio colori → reload web / riavvio app)
 
+## Push notifications (Emergent managed relay)
+- Backend: `POST /api/register-push` (auth), `send_push()` non bloccante su: fase ordine raggiunta "fresca" (<24h), ordine completato, promemoria manutenzione. `EMERGENT_PUSH_KEY=placeholder` (sostituita in deploy)
+- Frontend: `app/_layout.tsx` handler/canale a module scope, tap handler warm/cold, nudge settimanale se negate; `src/push.ts` registra token nativo a ogni apertura con utente loggato
+- `app.json`: plugin `expo-notifications`, `android.googleServicesFile` (file da fornire in pubblicazione). Funziona SOLO su build native
+
+## Fasi ordine personalizzabili
+- `brand.order_phases` (9 fasi: title, body, day, icon) editabili in `/admin-brand`; validazione: tutte le chiavi, prima fase giorno 0
+
+## Promemoria manutenzione
+- `product_types[].maintenance_interval_months` (default 6, 0=mai) da admin; `GET /api/products` → `next_maintenance`, `maintenance_due`
+- Ordine "completato" → `installed_at` = oggi sui prodotti della fattura; promemoria (kind=maintenance, +push) creato 7gg prima della scadenza, lazy su GET /notifications + loop 6h
+
 ## Backlog
-- Push notifications (Emergent managed) — richiede build nativa
-- Token Meta reale da collegare dal pannello admin
+- Token Meta reale da collegare dal pannello admin → Social (l'utente lo fornirà)
 
 ## Credenziali seed
 - Admin: `admin@brianzaserramenti.it` / `BrianzaAdmin2026!`

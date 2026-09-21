@@ -53,7 +53,11 @@ export default function Notifications() {
             </View>
           }
           renderItem={({ item }) => (
-            <Pressable testID={`notif-${item.id}`} onPress={() => router.push(`/order/${item.order_id}`)} style={styles.row}>
+            <Pressable
+              testID={`notif-${item.id}`}
+              onPress={() => (item.kind === "maintenance" ? router.push({ pathname: "/care-guides", params: { type: item.product_type } }) : router.push(`/order/${item.order_id}`))}
+              style={styles.row}
+            >
               <View style={[styles.iconBox, !item.read && { backgroundColor: colors.brandTertiary }]}>
                 <Feather name={item.icon || "bell"} size={20} color={!item.read ? colors.onBrandTertiary : colors.onSurface} />
               </View>

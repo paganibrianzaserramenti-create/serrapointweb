@@ -125,3 +125,9 @@ frontend:
     implemented: true
     working: "NA"
     file: "/app/frontend/app/*"
+
+## Iteration 3 (main agent) — new features to test
+- Push notifications (Emergent relay): POST /api/register-push (auth), send_push on fresh order-phase messages, completion, maintenance reminders. EMERGENT_PUSH_KEY=placeholder → provider 401 → endpoint 500 expected in dev.
+- Custom order phases: GET /api/brand.order_phases (9), PUT /api/brand {order_phases} (title/body/day editable; validation: all 9 keys, first day 0), order_view uses brand phases.
+- Maintenance reminders: product_types[].maintenance_interval_months (default 6), GET /api/products → next_maintenance, maintenance_due; GET /api/notifications generates kind="maintenance" messages when due within 7 days; PUT /api/orders/{id} status=completato sets installed_at on invoice products.
+- Frontend: admin-brand sections "Fasi del tracciamento ordine" (brand-phase-*), intervallo manutenzione chips (brand-type-interval-*); products show "Prossima manutenzione"; notifications maintenance → care-guides.
