@@ -251,6 +251,7 @@ async def tenant_public(t: dict) -> dict:
         "current_period_end": t.get("current_period_end"),
         "has_subscription": bool(t.get("stripe_subscription_id")),
         "created_at": t.get("created_at"),
+        "stripe_mode": STRIPE_MODE,
     }
 
 
@@ -561,14 +562,27 @@ import stripe
 import qrcode
 from io import BytesIO
 
-stripe.api_key = os.environ.get("STRIPE_API_KEY", "")
-STRIPE_TEST_PROXY = "sk_test_emergent" in stripe.api_key
-if STRIPE_TEST_PROXY:
-    # Chiave di test Emergent: passa dal proxy integrazioni, che supporta SOLO la creazione di Checkout Session.
-    # In produzione inserire la propria chiave live: si attivano verifica server-side, webhook e portale clienti.
+_stripe_key = os.environ.get("STRIPE_API_KEY", "").strip()
+# Modalità Stripe:
+#  - "mock":          STRIPE_API_KEY vuota o "mock" → pagamento simulato in-app (nessun account Stripe necessario)
+#  - "emergent-test": chiave di test Emergent → pagina Checkout Stripe sandbox via proxy (solo creazione sessione)
+#  - "live":          chiave del proprio account Stripe (sk_live_… o sk_test_…) → verifica server-side, webhook, portale
+if _stripe_key.lower() in ("", "mock", "demo"):
+    STRIPE_MODE = "mock"
+    stripe.api_key = ""
+elif "sk_test_emergent" in _stripe_key:
+    STRIPE_MODE = "emergent-test"
+    stripe.api_key = _stripe_key
     stripe.api_base = "https://integrations.emergentagent.com/stripe"
+else:
+    STRIPE_MODE = "live"
+    stripe.api_key = _stripe_key
+STRIPE_TEST_PROXY = STRIPE_MODE == "emergent-test"
+STRIPE_MOCK = STRIPE_MODE == "mock"
+STRIPE_LIVE = STRIPE_MODE == "live"
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 PUBLIC_APP_URL = (os.environ.get("PUBLIC_APP_URL") or "").rstrip("/")
+logger.info(f"Stripe mode: {STRIPE_MODE}")
 
 
 class RegisterBusinessIn(BaseModel):
@@ -581,6 +595,15 @@ class RegisterBusinessIn(BaseModel):
 
 class CheckoutIn(BaseModel):
     interval: Literal["month", "year"] = "month"
+
+
+class MockCompleteIn(BaseModel):
+    session_id: str
+    outcome: Literal["success", "declined"] = "success"
+
+
+class SimulateIn(BaseModel):
+    event: Literal["paid", "payment_failed", "canceled"]
 
 
 class TenantPatchIn(BaseModel):
@@ -682,14 +705,42 @@ def _stripe_price(t: dict, interval: str, amount: int):
         product_data={"name": f"Abbonamento app {t['name']}"}, metadata={"tenant_id": t["id"]})
 
 
+def _period_end(interval: str) -> datetime:
+    return now_utc() + timedelta(days=365 if interval == "year" else 30)
+
+
+async def simulate_billing_event(t: dict, event: str) -> dict:
+    """Simula gli eventi Stripe (webhook) in modalità demo/test: stesso effetto sul tenant degli eventi reali."""
+    interval = t.get("billing_interval") or "month"
+    if event == "paid":
+        upd = {"billing_status": "active", "current_period_end": _period_end(interval).isoformat(), "trial_used": True,
+               "stripe_subscription_id": t.get("stripe_subscription_id") or f"mock_sub_{make_id()[:10]}"}
+    elif event == "payment_failed":
+        upd = {"billing_status": "past_due"}
+    else:  # canceled
+        upd = {"billing_status": "canceled", "stripe_subscription_id": None}
+    await db.tenants.update_one({"id": t["id"]}, {"$set": upd})
+    await db.stripe_events.insert_one({"event_id": f"sim_{make_id()}", "type": f"simulated.{event}", "tenant_id": t["id"], "received_at": now_utc().isoformat()})
+    t2 = await db.tenants.find_one({"id": t["id"]}, {"_id": 0})
+    return await tenant_public(t2)
+
+
 @api.post("/billing/checkout")
 async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
     t = u["_tenant"]
-    if not stripe.api_key:
-        raise HTTPException(500, "Stripe non configurato")
     amount = await tenant_price_cents(t, payload.interval)
     if amount < 50:
         raise HTTPException(400, "Tariffa non configurata")
+    if STRIPE_MOCK:
+        # Nessun account Stripe: pagina di pagamento simulata dentro l'app (stesso flusso, nessun addebito reale)
+        session_id = f"mock_cs_{make_id()}"
+        await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_interval": payload.interval, "last_checkout_session": session_id,
+                                                               "last_checkout_amount": amount, "last_checkout_status": "open"}})
+        return {"url": f"{PUBLIC_APP_URL}/mock-checkout?session_id={session_id}&tenant={t['slug']}", "session_id": session_id,
+                "test_mode": True, "mock": True, "amount_cents": amount, "interval": payload.interval,
+                "trial_days": TRIAL_DAYS if not t.get("trial_used") else 0}
+    if not stripe.api_key:
+        raise HTTPException(500, "Stripe non configurato")
     trial = TRIAL_DAYS if not t.get("trial_used") else None
     sub_data: dict = {"metadata": {"tenant_id": t["id"]}}
     if trial:
@@ -738,10 +789,49 @@ async def apply_subscription(tid: str, sub) -> None:
     await db.tenants.update_one({"id": tid}, {"$set": upd})
 
 
+@api.post("/billing/mock/complete")
+async def billing_mock_complete(payload: MockCompleteIn, u=Depends(require_admin)):
+    """Pagina di pagamento simulata: esito della 'carta'. Attiva (prova o abbonamento) oppure rifiuta."""
+    if not STRIPE_MOCK:
+        raise HTTPException(400, "Disponibile solo in modalità demo")
+    t = u["_tenant"]
+    if payload.session_id != t.get("last_checkout_session"):
+        raise HTTPException(403, "Sessione non riconosciuta")
+    if payload.outcome == "declined":
+        await db.tenants.update_one({"id": t["id"]}, {"$set": {"last_checkout_status": "declined"}})
+        return {"status": "declined", "message": "La carta è stata rifiutata. Nessun addebito effettuato."}
+    interval = t.get("billing_interval") or "month"
+    trial = not t.get("trial_used")
+    end = now_utc() + timedelta(days=TRIAL_DAYS) if trial else _period_end(interval)
+    await db.tenants.update_one({"id": t["id"]}, {"$set": {
+        "billing_status": "trialing" if trial else "active",
+        "stripe_customer_id": t.get("stripe_customer_id") or f"mock_cus_{make_id()[:10]}",
+        "stripe_subscription_id": f"mock_sub_{make_id()[:10]}",
+        "trial_end": end.isoformat() if trial else t.get("trial_end"),
+        "current_period_end": end.isoformat(), "trial_used": True, "last_checkout_status": "complete"}})
+    await db.stripe_events.insert_one({"event_id": f"mock_{payload.session_id}", "type": "mock.checkout.session.completed", "tenant_id": t["id"], "received_at": now_utc().isoformat()})
+    t2 = await db.tenants.find_one({"id": t["id"]}, {"_id": 0})
+    return await tenant_public(t2)
+
+
+@api.post("/billing/simulate")
+async def billing_simulate(payload: SimulateIn, u=Depends(require_admin)):
+    """Demo: simula rinnovo pagato / pagamento fallito / disdetta (solo senza chiave Stripe reale)."""
+    if STRIPE_LIVE:
+        raise HTTPException(400, "Con la chiave Stripe reale gli eventi arrivano dal webhook")
+    return await simulate_billing_event(u["_tenant"], payload.event)
+
+
 @api.get("/billing/confirm")
 async def billing_confirm(session_id: str, u=Depends(require_admin)):
     """Verifica lato server la sessione Checkout (fallback se il webhook non è ancora arrivato)."""
     t = u["_tenant"]
+    if STRIPE_MOCK:
+        if session_id != t.get("last_checkout_session"):
+            raise HTTPException(403, "Sessione non riconosciuta")
+        if t.get("last_checkout_status") != "complete":
+            return {"status": "pending"}
+        return await tenant_public(t)
     if STRIPE_TEST_PROXY:
         # Il proxy di test non permette di rileggere la sessione: accettiamo solo la sessione creata da noi per questo tenant.
         if session_id != t.get("last_checkout_session"):
@@ -769,8 +859,8 @@ async def billing_confirm(session_id: str, u=Depends(require_admin)):
 @api.post("/billing/portal")
 async def billing_portal(u=Depends(require_admin)):
     t = u["_tenant"]
-    if STRIPE_TEST_PROXY:
-        raise HTTPException(400, "Portale clienti disponibile con la chiave Stripe live")
+    if not STRIPE_LIVE:
+        raise HTTPException(400, "Portale clienti disponibile con la chiave Stripe reale (ora in modalità demo)")
     if not t.get("stripe_customer_id"):
         raise HTTPException(400, "Nessun abbonamento attivo")
     try:
@@ -840,6 +930,67 @@ async def stripe_webhook(request: Request):
 
 
 # ---- Pannello Amministratore Generale (super admin) ----
+def monthly_equivalent_cents(v: dict) -> int:
+    """Ricavo mensile equivalente di un tenant in base al piano scelto (annuale / 12)."""
+    if v.get("billing_interval") == "year":
+        return int(v["yearly_cents"] / 12)
+    return int(v["monthly_cents"])
+
+
+@api.get("/platform/stats")
+async def platform_stats(_=Depends(require_superadmin)):
+    tenants = await db.tenants.find({}, {"_id": 0}).sort("created_at", 1).to_list(1000)
+    users = await raw_db.users.find({"role": "client"}, {"_id": 0, "created_at": 1}).to_list(100000)
+    now = now_utc()
+    months = []
+    y, m = now.year, now.month
+    for _ in range(12):
+        months.append(f"{y:04d}-{m:02d}")
+        m -= 1
+        if m == 0:
+            y, m = y - 1, 12
+    months.reverse()
+    signups = {k: 0 for k in months}
+    clients = {k: 0 for k in months}
+    for t in tenants:
+        k = (t.get("created_at") or "")[:7]
+        if k in signups:
+            signups[k] += 1
+    for u in users:
+        k = (u.get("created_at") or "")[:7]
+        if k in clients:
+            clients[k] += 1
+    mrr = trial_mrr = 0
+    paying = trialing = exempt = blocked = pending = 0
+    plans = {"month": 0, "year": 0}
+    for t in tenants:
+        v = await tenant_public(t)
+        if v["billing_exempt"]:
+            exempt += 1
+        elif v["billing_status"] == "active" and not v["manual_block"]:
+            paying += 1
+            mrr += monthly_equivalent_cents(v)
+            plans[v.get("billing_interval") or "month"] = plans.get(v.get("billing_interval") or "month", 0) + 1
+        elif v["billing_status"] == "trialing" and not v["manual_block"]:
+            trialing += 1
+            trial_mrr += monthly_equivalent_cents(v)
+        if v["status"] == "blocked":
+            blocked += 1
+        elif v["status"] == "pending":
+            pending += 1
+    this_month = months[-1]
+    return {
+        "mrr_cents": mrr, "arr_cents": mrr * 12, "trial_mrr_cents": trial_mrr,
+        "paying": paying, "trialing": trialing, "exempt": exempt, "blocked": blocked, "pending": pending,
+        "plans": plans, "total_tenants": len(tenants), "total_clients": len(users),
+        "signups_this_month": signups[this_month], "clients_this_month": clients[this_month],
+        "months": [{"month": k, "label": MONTH_LABELS[int(k[5:]) - 1], "tenants": signups[k], "clients": clients[k]} for k in months],
+    }
+
+
+MONTH_LABELS = ["Gen", "Feb", "Mar", "Apr", "Mag", "Giu", "Lug", "Ago", "Set", "Ott", "Nov", "Dic"]
+
+
 @api.get("/platform/tenants")
 async def platform_tenants(_=Depends(require_superadmin)):
     tenants = await db.tenants.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
@@ -892,7 +1043,18 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
 
 @api.get("/platform/settings")
 async def platform_settings(_=Depends(require_superadmin)):
-    return await get_settings()
+    return {**(await get_settings()), "stripe_mode": STRIPE_MODE}
+
+
+@api.post("/platform/tenants/{tenant_id}/simulate")
+async def platform_simulate(tenant_id: str, payload: SimulateIn, _=Depends(require_superadmin)):
+    """Demo: il super admin simula un evento Stripe su un'azienda (solo senza chiave Stripe reale)."""
+    if STRIPE_LIVE:
+        raise HTTPException(400, "Con la chiave Stripe reale gli eventi arrivano dal webhook")
+    t = await db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    return await simulate_billing_event(t, payload.event)
 
 
 @api.put("/platform/settings")
@@ -901,7 +1063,7 @@ async def platform_settings_update(payload: SettingsIn, _=Depends(require_supera
     upd = {k: v for k, v in payload.dict().items() if v is not None}
     if upd:
         await db.platform_settings.update_one({"id": "settings"}, {"$set": upd})
-    return await get_settings()
+    return {**(await get_settings()), "stripe_mode": STRIPE_MODE}
 
 
 @api.post("/register-push", status_code=201)

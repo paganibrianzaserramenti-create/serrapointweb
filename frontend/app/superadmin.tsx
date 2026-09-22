@@ -30,6 +30,8 @@ export default function SuperAdmin() {
   const { logout } = useAuth();
   const tenants = useQuery({ queryKey: ["platformTenants"], queryFn: api.platformTenants });
   const settings = useQuery({ queryKey: ["platformSettings"], queryFn: api.platformSettings });
+  const stats = useQuery({ queryKey: ["platformStats"], queryFn: api.platformStats });
+  const [showReport, setShowReport] = useState(false);
   const [feeTarget, setFeeTarget] = useState<any | null>(null); // tenant oppure {global:true}
   const [monthly, setMonthly] = useState("");
   const [yearly, setYearly] = useState("");
@@ -40,9 +42,12 @@ export default function SuperAdmin() {
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["platformTenants"] });
     qc.invalidateQueries({ queryKey: ["platformSettings"] });
+    qc.invalidateQueries({ queryKey: ["platformStats"] });
   };
   const patch = useMutation({ mutationFn: ({ id, body }: any) => api.platformPatchTenant(id, body), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
   const saveSettings = useMutation({ mutationFn: (b: any) => api.platformUpdateSettings(b), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
+  const simulate = useMutation({ mutationFn: ({ id, event }: any) => api.platformSimulate(id, event), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
+  const demo = settings.data?.stripe_mode && settings.data.stripe_mode !== "live";
 
   const openFee = (target: any) => {
     setFeeTarget(target);
@@ -90,18 +95,8 @@ export default function SuperAdmin() {
     return list.filter((t: any) => (filter === "all" || t.status === filter) && (!q || t.name.toLowerCase().includes(q) || t.slug.includes(q) || (t.owner_email || "").toLowerCase().includes(q)));
   }, [list, search, filter]);
 
-  return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }}>
-      <View style={[styles.header, { paddingTop: insets.top + spacing.lg }]}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.eyebrow}>SerraPoint · Amministratore generale</Text>
-          <Text style={styles.title}>Aziende clienti</Text>
-        </View>
-        <Pressable testID="super-logout" onPress={logout} style={{ padding: spacing.sm }}>
-          <Feather name="log-out" size={22} color={colors.onSurface} />
-        </Pressable>
-      </View>
-
+  const header = (
+    <View>
       <View style={styles.statsRow}>
         {[
           { label: "Aziende", value: list.length },
@@ -127,6 +122,63 @@ export default function SuperAdmin() {
         <Feather name="edit-2" size={16} color={colors.onBrand} />
       </Pressable>
 
+      <Pressable testID="super-report-toggle" onPress={() => setShowReport((v) => !v)} style={styles.reportHead}>
+        <Feather name="bar-chart-2" size={16} color={colors.onSurface} />
+        <Text style={styles.reportTitle}>Report ricavi e iscrizioni</Text>
+        <Text style={styles.reportMrr}>{stats.data ? `MRR ${eur(stats.data.mrr_cents)}` : ""}</Text>
+        <Feather name={showReport ? "chevron-up" : "chevron-down"} size={18} color={colors.muted} />
+      </Pressable>
+      {showReport && stats.data && (
+        <View style={styles.report} testID="super-report">
+          <View style={styles.kpiRow}>
+            <View style={[styles.kpi, { backgroundColor: colors.brand }]}>
+              <Text style={[styles.kpiLabel, { color: colors.onBrand }]}>MRR (ricavo mensile)</Text>
+              <Text testID="report-mrr" style={[styles.kpiValue, { color: colors.onBrand }]}>{eur(stats.data.mrr_cents)}</Text>
+              <Text style={[styles.kpiSub, { color: colors.onBrand }]}>ARR {eur(stats.data.arr_cents)} · {stats.data.paying} paganti</Text>
+            </View>
+            <View style={styles.kpi}>
+              <Text style={styles.kpiLabel}>In prova (potenziale)</Text>
+              <Text testID="report-trial" style={styles.kpiValue}>{eur(stats.data.trial_mrr_cents)}</Text>
+              <Text style={styles.kpiSub}>{stats.data.trialing} aziende in prova</Text>
+            </View>
+          </View>
+          <View style={styles.kpiRow}>
+            {[
+              { l: "Piano mensile", v: stats.data.plans?.month || 0 },
+              { l: "Piano annuale", v: stats.data.plans?.year || 0 },
+              { l: "Esenti", v: stats.data.exempt },
+              { l: "Bloccate", v: stats.data.blocked },
+            ].map((k) => (
+              <View key={k.l} style={styles.miniKpi}>
+                <Text style={styles.statValue}>{k.v}</Text>
+                <Text style={styles.statLabel}>{k.l}</Text>
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.chartTitle}>Nuove iscrizioni per mese · ultimi 12 mesi</Text>
+          <View style={styles.legend}>
+            <View style={[styles.legendDot, { backgroundColor: colors.brand }]} /><Text style={styles.legendText}>Aziende ({stats.data.signups_this_month} questo mese)</Text>
+            <View style={[styles.legendDot, { backgroundColor: colors.borderStrong, marginLeft: spacing.md }]} /><Text style={styles.legendText}>Clienti finali ({stats.data.clients_this_month})</Text>
+          </View>
+          <View style={styles.chart} testID="report-chart">
+            {stats.data.months.map((m: any) => {
+              const max = Math.max(1, ...stats.data.months.map((x: any) => Math.max(x.tenants, x.clients)));
+              return (
+                <View key={m.month} style={styles.barCol}>
+                  <View style={styles.bars}>
+                    <View style={[styles.bar, { height: Math.max(m.tenants ? 4 : 1, (m.tenants / max) * 72), backgroundColor: colors.brand }]} />
+                    <View style={[styles.bar, { height: Math.max(m.clients ? 4 : 1, (m.clients / max) * 72), backgroundColor: colors.borderStrong }]} />
+                  </View>
+                  <Text style={styles.barVal}>{m.tenants || ""}</Text>
+                  <Text style={styles.barLabel}>{m.label}</Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
       <View style={styles.searchRow}>
         <Feather name="search" size={16} color={colors.muted} />
         <TextInput testID="super-search" value={search} onChangeText={setSearch} placeholder="Cerca azienda, codice o email" placeholderTextColor={colors.muted} style={styles.searchInput} autoCapitalize="none" autoCorrect={false} />
@@ -143,6 +195,20 @@ export default function SuperAdmin() {
           </Pressable>
         ))}
       </View>
+    </View>
+  );
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.surface }}>
+      <View style={[styles.header, { paddingTop: insets.top + spacing.lg }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.eyebrow}>SerraPoint · Amministratore generale</Text>
+          <Text style={styles.title}>Aziende clienti</Text>
+        </View>
+        <Pressable testID="super-logout" onPress={logout} style={{ padding: spacing.sm }}>
+          <Feather name="log-out" size={22} color={colors.onSurface} />
+        </Pressable>
+      </View>
 
       {tenants.isLoading ? (
         <ActivityIndicator color={colors.brand} style={{ marginTop: spacing.xxl }} />
@@ -150,8 +216,10 @@ export default function SuperAdmin() {
         <FlatList
           data={filtered}
           keyExtractor={(t) => t.id}
+          ListHeaderComponent={header}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingBottom: 120, gap: spacing.md }}
-          refreshControl={<RefreshControl refreshing={tenants.isRefetching} onRefresh={() => tenants.refetch()} tintColor={colors.brand} />}
+          refreshControl={<RefreshControl refreshing={tenants.isRefetching} onRefresh={() => { tenants.refetch(); stats.refetch(); }} tintColor={colors.brand} />}
           ListEmptyComponent={<Text style={styles.empty}>{list.length ? "Nessuna azienda corrisponde ai filtri." : "Nessuna azienda registrata."}</Text>}
           renderItem={({ item: t }) => {
             const st = STATUS[t.status] || STATUS.pending;
@@ -196,6 +264,20 @@ export default function SuperAdmin() {
                     <Text style={styles.actText}>Apri app</Text>
                   </Pressable>
                 </View>
+                {demo && !t.billing_exempt ? (
+                  <View style={styles.simRow}>
+                    <Text style={styles.simLabel}>Demo Stripe:</Text>
+                    {([
+                      { e: "paid", l: "Pagato", c: colors.success },
+                      { e: "payment_failed", l: "Fallito", c: colors.warning },
+                      { e: "canceled", l: "Disdetta", c: colors.error },
+                    ] as const).map((s) => (
+                      <Pressable key={s.e} testID={`tenant-sim-${s.e}-${t.slug}`} onPress={() => simulate.mutate({ id: t.id, event: s.e })} style={styles.simBtn}>
+                        <Text style={[styles.simText, { color: s.c }]}>{s.l}</Text>
+                      </Pressable>
+                    ))}
+                  </View>
+                ) : null}
               </View>
             );
           }}
@@ -265,13 +347,33 @@ const styles = StyleSheet.create({
   header: { flexDirection: "row", alignItems: "center", paddingHorizontal: spacing.xl, paddingBottom: spacing.md },
   eyebrow: { fontFamily: fonts.bodyMedium, fontSize: 11, letterSpacing: 2.5, textTransform: "uppercase", color: colors.muted },
   title: { fontFamily: fonts.display, fontSize: 30, color: colors.onSurface, marginTop: 2 },
-  statsRow: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.xl },
+  statsRow: { flexDirection: "row", gap: spacing.sm },
   stat: { flex: 1, padding: spacing.md, backgroundColor: colors.surfaceSecondary },
   statValue: { fontFamily: fonts.display, fontSize: 24, color: colors.onSurface },
   statLabel: { fontFamily: fonts.body, fontSize: 10, color: colors.muted },
-  searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, marginHorizontal: spacing.xl, borderBottomWidth: 1, borderBottomColor: colors.borderStrong },
+  searchRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, borderBottomWidth: 1, borderBottomColor: colors.borderStrong },
   searchInput: { flex: 1, paddingVertical: spacing.sm, minHeight: 44, fontFamily: fonts.body, fontSize: 14, color: colors.onSurface },
-  chips: { flexDirection: "row", gap: spacing.sm, paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
+  chips: { flexDirection: "row", gap: spacing.sm, paddingVertical: spacing.md },
+  reportHead: { flexDirection: "row", alignItems: "center", gap: spacing.sm, minHeight: 48, paddingHorizontal: spacing.md, borderWidth: 1, borderColor: colors.border, marginBottom: spacing.lg },
+  reportTitle: { flex: 1, fontFamily: fonts.bodySemi, fontSize: 13, color: colors.onSurface },
+  reportMrr: { fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.brand },
+  report: { marginTop: -spacing.lg, marginBottom: spacing.lg, padding: spacing.md, borderWidth: 1, borderTopWidth: 0, borderColor: colors.border, gap: spacing.sm },
+  kpiRow: { flexDirection: "row", gap: spacing.sm },
+  kpi: { flex: 1, padding: spacing.md, backgroundColor: colors.surfaceSecondary },
+  kpiLabel: { fontFamily: fonts.bodyMedium, fontSize: 10, letterSpacing: 1, textTransform: "uppercase", color: colors.muted },
+  kpiValue: { fontFamily: fonts.display, fontSize: 24, color: colors.onSurface, marginTop: 4 },
+  kpiSub: { fontFamily: fonts.body, fontSize: 11, color: colors.muted, marginTop: 2 },
+  miniKpi: { flex: 1, padding: spacing.sm, backgroundColor: colors.surfaceSecondary },
+  chartTitle: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.onSurface, marginTop: spacing.sm },
+  legend: { flexDirection: "row", alignItems: "center", gap: 4 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendText: { fontFamily: fonts.body, fontSize: 11, color: colors.muted },
+  chart: { flexDirection: "row", alignItems: "flex-end", gap: 2, marginTop: spacing.sm },
+  barCol: { flex: 1, alignItems: "center" },
+  bars: { flexDirection: "row", alignItems: "flex-end", gap: 2, height: 72 },
+  bar: { width: 8 },
+  barVal: { fontFamily: fonts.bodySemi, fontSize: 9, color: colors.brand, marginTop: 2, minHeight: 11 },
+  barLabel: { fontFamily: fonts.body, fontSize: 9, color: colors.muted },
   chip: { paddingHorizontal: spacing.md, minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   chipActive: { backgroundColor: colors.brand, borderColor: colors.brand },
   chipText: { fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.onSurface },
@@ -279,7 +381,7 @@ const styles = StyleSheet.create({
   logoLetter: { fontFamily: fonts.display, fontSize: 22, color: colors.onBrand },
   switchRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg },
   switchTitle: { fontFamily: fonts.bodySemi, fontSize: 14, color: colors.onSurface },
-  feeCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginHorizontal: spacing.xl, marginVertical: spacing.lg, padding: spacing.lg, backgroundColor: colors.brand },
+  feeCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginVertical: spacing.lg, padding: spacing.lg, backgroundColor: colors.brand },
   feeTitle: { fontFamily: fonts.bodySemi, fontSize: 14, color: colors.onBrand },
   feeSub: { fontFamily: fonts.body, fontSize: 12, color: colors.onBrand, opacity: 0.9, marginTop: 2 },
   card: { padding: spacing.lg, backgroundColor: colors.surfaceSecondary },
@@ -290,6 +392,10 @@ const styles = StyleSheet.create({
   actions: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   actBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, minHeight: 40, borderWidth: 1, borderColor: colors.border },
   actText: { fontFamily: fonts.bodySemi, fontSize: 11, letterSpacing: 1, textTransform: "uppercase", color: colors.onSurface },
+  simRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  simLabel: { fontFamily: fonts.body, fontSize: 11, color: colors.muted },
+  simBtn: { paddingHorizontal: spacing.sm, minHeight: 32, justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  simText: { fontFamily: fonts.bodySemi, fontSize: 11 },
   empty: { fontFamily: fonts.body, color: colors.muted, textAlign: "center", marginTop: spacing.xxl },
   backdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)" },
   sheet: { backgroundColor: colors.surface, padding: spacing.xl },

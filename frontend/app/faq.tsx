@@ -14,7 +14,7 @@ export default function FAQ() {
   const [open, setOpen] = useState<string | null>(null);
   const [cat, setCat] = useState<string>("Tutte");
 
-  const categories = ["Tutte", ...Array.from(new Set((data || []).map((f: any) => f.category)))];
+  const categories: string[] = ["Tutte", ...Array.from(new Set<string>((data || []).map((f: any) => String(f.category))))];
   const filtered = (data || []).filter((f: any) => cat === "Tutte" || f.category === cat);
 
   return (

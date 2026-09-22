@@ -20,6 +20,8 @@ export type User = {
     trial_end?: string | null;
     current_period_end?: string | null;
     has_subscription?: boolean;
+    billing_interval?: "month" | "year" | null;
+    stripe_mode?: "mock" | "emergent-test" | "live";
   };
   referral_code: string;
   reward_points: number;

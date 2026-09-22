@@ -21,10 +21,26 @@ export default function Billing() {
     setBusy(true);
     try {
       const r = await api.billingCheckout(interval);
+      if (r.mock) {
+        router.push({ pathname: "/mock-checkout", params: { session_id: r.session_id, interval: r.interval, amount: String(r.amount_cents) } });
+        return;
+      }
       if (Platform.OS === "web" && typeof window !== "undefined") window.location.assign(r.url);
       else await Linking.openURL(r.url);
     } catch (e: any) {
       Alert.alert("Pagamento non avviato", e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const simulate = async (event: "paid" | "payment_failed" | "canceled") => {
+    setBusy(true);
+    try {
+      await api.billingSimulate(event);
+      await refresh();
+    } catch (e: any) {
+      Alert.alert("Simulazione non riuscita", e.message);
     } finally {
       setBusy(false);
     }
@@ -55,10 +71,17 @@ export default function Billing() {
   const trialEnd = t.trial_end ? new Date(t.trial_end).toLocaleDateString("it-IT") : null;
   const price = interval === "month" ? t.monthly_cents : t.yearly_cents;
   const saving = Math.max(0, t.monthly_cents * 12 - t.yearly_cents);
+  const demo = t.stripe_mode !== "live";
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.surface }}>
       <ScrollView contentContainerStyle={{ paddingTop: insets.top + spacing.xl, paddingHorizontal: spacing.xl, paddingBottom: insets.bottom + 40 }}>
+        {demo ? (
+          <View style={styles.demoBanner} testID="billing-demo-banner">
+            <Feather name="info" size={14} color={colors.onBrand} />
+            <Text style={styles.demoText}>Modalità demo: pagamenti simulati, nessun addebito reale</Text>
+          </View>
+        ) : null}
         <Text style={styles.eyebrow}>{t.name}</Text>
         <Text style={styles.title}>{isPending ? "Attiva la tua app" : t.status === "active" ? "Il tuo abbonamento" : "Abbonamento non attivo"}</Text>
         <Text style={styles.sub}>
@@ -113,12 +136,33 @@ export default function Billing() {
           </>
         )}
 
-        {t.has_subscription && (
+        {t.has_subscription && !demo && (
           <Pressable testID="billing-portal" onPress={portal} style={[styles.rowBtn, { marginTop: spacing.xl }]}>
             <Feather name="credit-card" size={18} color={colors.onSurface} />
             <Text style={styles.rowText}>Gestisci carta, fatture e disdetta</Text>
             <Feather name="external-link" size={16} color={colors.muted} />
           </Pressable>
+        )}
+
+        {demo && (t.has_subscription || t.status === "blocked") && (
+          <View style={styles.demoBox} testID="billing-demo-controls">
+            <Text style={styles.demoTitle}>Simula eventi Stripe (demo)</Text>
+            <Text style={styles.hint}>Quando avrai collegato Stripe, questi eventi arriveranno automaticamente dal webhook.</Text>
+            <View style={styles.demoRow}>
+              <Pressable testID="sim-paid" disabled={busy} onPress={() => simulate("paid")} style={styles.simBtn}>
+                <Feather name="check-circle" size={14} color={colors.success} />
+                <Text style={[styles.simText, { color: colors.success }]}>Rinnovo pagato</Text>
+              </Pressable>
+              <Pressable testID="sim-failed" disabled={busy} onPress={() => simulate("payment_failed")} style={styles.simBtn}>
+                <Feather name="alert-triangle" size={14} color={colors.warning} />
+                <Text style={[styles.simText, { color: colors.warning }]}>Pagamento fallito</Text>
+              </Pressable>
+              <Pressable testID="sim-canceled" disabled={busy} onPress={() => simulate("canceled")} style={styles.simBtn}>
+                <Feather name="x-circle" size={14} color={colors.error} />
+                <Text style={[styles.simText, { color: colors.error }]}>Disdetta</Text>
+              </Pressable>
+            </View>
+          </View>
         )}
 
         {t.status === "active" && (
@@ -161,4 +205,11 @@ const styles = StyleSheet.create({
   linkText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.brand },
   rowBtn: { flexDirection: "row", alignItems: "center", gap: spacing.md, paddingVertical: spacing.lg, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider, minHeight: 52 },
   rowText: { flex: 1, fontFamily: fonts.body, fontSize: 15, color: colors.onSurface },
+  demoBanner: { flexDirection: "row", alignItems: "center", gap: spacing.sm, padding: spacing.sm, backgroundColor: colors.brand, marginBottom: spacing.lg },
+  demoText: { fontFamily: fonts.bodySemi, fontSize: 11, color: colors.onBrand },
+  demoBox: { marginTop: spacing.xl, padding: spacing.lg, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
+  demoTitle: { fontFamily: fonts.bodySemi, fontSize: 13, color: colors.onSurface },
+  demoRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  simBtn: { flexDirection: "row", alignItems: "center", gap: 6, paddingHorizontal: spacing.md, minHeight: 40, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface },
+  simText: { fontFamily: fonts.bodySemi, fontSize: 11, letterSpacing: 0.5 },
 });

@@ -46,7 +46,7 @@ function Gate() {
       return;
     }
     const status = user.tenant?.status || "active";
-    const billingRoutes = ["blocked", "billing", "billing-return"];
+    const billingRoutes = ["blocked", "billing", "billing-return", "mock-checkout"];
     if (status !== "active") {
       if (!billingRoutes.includes(top || "")) router.replace("/blocked");
       return;
