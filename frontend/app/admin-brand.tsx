@@ -50,7 +50,7 @@ function Field({ label, value, onChange, placeholder, multiline, testID, keyboar
   );
 }
 
-function ImageField({ label, url, kind, onUploaded }: { label: string; url: string; kind: "logo" | "hero"; onUploaded: (b: Brand) => void }) {
+function ImageField({ label, url, kind, onUploaded, compact }: { label: string; url: string; kind: "logo" | "hero" | "gallery"; onUploaded: (b: Brand) => void; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const pick = async () => {
     let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
@@ -73,6 +73,13 @@ function ImageField({ label, url, kind, onUploaded }: { label: string; url: stri
       setBusy(false);
     }
   };
+  if (compact) {
+    return (
+      <Pressable testID={`brand-upload-${kind}`} onPress={pick} disabled={busy} style={[styles.galleryItem, { alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }]}>
+        {busy ? <ActivityIndicator color={colors.onSurface} /> : <Feather name="plus" size={22} color={colors.muted} />}
+      </Pressable>
+    );
+  }
   return (
     <View style={{ marginTop: spacing.md }}>
       <Text style={styles.label}>{label}</Text>
@@ -216,6 +223,23 @@ export default function AdminBrand() {
           <ImageField label="Immagine di copertina (Home)" url={form.hero_image_url} kind="hero" onUploaded={(b) => { setBrand(b); set({ hero_image_url: b.hero_image_url }); }} />
         </Section>
 
+        <Section icon="image" title="Foto dei lavori" subtitle="Galleria mostrata ai clienti nella Home (max 12 foto)">
+          <View style={styles.galleryRow}>
+            {form.gallery.map((g, i) => (
+              <View key={g} style={styles.galleryItem} testID={`brand-gallery-${i}`}>
+                <Image source={{ uri: assetUrl(g) }} style={{ width: "100%", height: "100%" }} contentFit="cover" />
+                <Pressable testID={`brand-gallery-remove-${i}`} onPress={() => set({ gallery: form.gallery.filter((x) => x !== g) })} style={styles.galleryRemove}>
+                  <Feather name="x" size={12} color="#FFFFFF" />
+                </Pressable>
+              </View>
+            ))}
+            {form.gallery.length < 12 && (
+              <ImageField label="" url="" kind="gallery" onUploaded={(b) => { setBrand(b); set({ gallery: b.gallery }); }} compact />
+            )}
+          </View>
+          <Text style={styles.help}>Le foto rimosse spariranno dopo "Salva modifiche".</Text>
+        </Section>
+
         <Section icon="droplet" title="Colori" subtitle="Scegli un colore o inserisci il codice esadecimale">
           <ColorPicker testID="brand-primary" label="Colore principale (pulsanti, accenti)" value={form.primary_color} presets={PRIMARY_PRESETS} onChange={(v) => set({ primary_color: v })} />
           <ColorPicker testID="brand-dark" label="Colore scuro (titoli, testo)" value={form.dark_color} presets={DARK_PRESETS} onChange={(v) => set({ dark_color: v })} />
@@ -232,6 +256,7 @@ export default function AdminBrand() {
 
         <Section icon="phone" title="Contatti" subtitle="Mostrati nel profilo del cliente (tocca per chiamare, scrivere, navigare)">
           <Field testID="brand-phone" label="Telefono" value={form.phone} onChange={(v: string) => set({ phone: v })} placeholder="+39 ..." keyboardType="phone-pad" />
+          <Field testID="brand-whatsapp" label="WhatsApp (numero con prefisso)" value={form.whatsapp} onChange={(v: string) => set({ whatsapp: v })} placeholder="+39 333 1234567" keyboardType="phone-pad" />
           <Field testID="brand-email" label="Email" value={form.email} onChange={(v: string) => set({ email: v })} placeholder="info@..." keyboardType="email-address" />
           <Field testID="brand-address" label="Indirizzo" value={form.address} onChange={(v: string) => set({ address: v })} placeholder="Via, Città (Prov.)" />
           <Field testID="brand-website" label="Sito web" value={form.website} onChange={(v: string) => set({ website: v })} placeholder="https://..." />
@@ -361,6 +386,9 @@ const styles = StyleSheet.create({
   label: { fontFamily: fonts.bodyMedium, fontSize: 11, color: colors.muted, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 2 },
   help: { fontFamily: fonts.body, fontSize: 12, lineHeight: 17, color: colors.muted, marginBottom: spacing.sm },
   input: { borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: spacing.md, fontFamily: fonts.body, fontSize: 15, color: colors.onSurface },
+  galleryRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  galleryItem: { width: 96, height: 96, overflow: "hidden", backgroundColor: colors.surfaceTertiary },
+  galleryRemove: { position: "absolute", top: 4, right: 4, width: 22, height: 22, borderRadius: 11, backgroundColor: "rgba(0,0,0,0.6)", alignItems: "center", justifyContent: "center" },
   imageRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.sm },
   imagePreview: { width: 96, height: 64, backgroundColor: colors.surface, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, overflow: "hidden" },
   uploadBtn: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingHorizontal: spacing.lg, height: 44, borderWidth: 1, borderColor: colors.onSurface },

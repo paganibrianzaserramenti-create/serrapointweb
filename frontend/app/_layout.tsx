@@ -1,6 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
-import { LogBox, View, ActivityIndicator } from "react-native";
+import { LogBox, View, ActivityIndicator, Platform, Linking } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { useEffect, useState } from "react";
@@ -12,6 +12,7 @@ import { queryClient } from "@/src/query-client";
 import { AuthProvider, useAuth } from "@/src/auth";
 import { BrandProvider, DEFAULT_BRAND, loadBrand, type Brand } from "@/src/brand";
 import { registerForPush, setupPushPresentation, listenNotificationTaps, nudgeIfPushDenied } from "@/src/push";
+import { tenant } from "@/src/api";
 import { colors } from "@/src/theme";
 
 LogBox.ignoreAllLogs(true);
@@ -34,9 +35,23 @@ function Gate() {
 
   useEffect(() => {
     if (loading) return;
-    const inAuth = segments[0] === "(auth)";
-    if (!user && !inAuth) router.replace("/(auth)/login");
-    else if (user && inAuth) router.replace("/(tabs)");
+    const top = segments[0] as string | undefined;
+    const inAuth = top === "(auth)";
+    if (!user) {
+      if (!inAuth) router.replace(tenant.get() ? "/(auth)/login" : "/(auth)/welcome");
+      return;
+    }
+    if (user.role === "superadmin") {
+      if (top !== "superadmin") router.replace("/superadmin");
+      return;
+    }
+    const status = user.tenant?.status || "active";
+    const billingRoutes = ["blocked", "billing", "billing-return"];
+    if (status !== "active") {
+      if (!billingRoutes.includes(top || "")) router.replace("/blocked");
+      return;
+    }
+    if (inAuth || top === "blocked") router.replace("/(tabs)");
   }, [user, loading, segments, router]);
 
   // Registra il dispositivo per le push a ogni apertura con utente loggato (i token possono ruotare)
@@ -70,10 +85,21 @@ export default function RootLayout() {
   useEffect(() => {
     (async () => {
       try {
-        const b = await loadBrand().catch((e) => {
-          console.warn("Brand load", e);
-          return DEFAULT_BRAND;
-        });
+        // Tenant (azienda) da link/QR (?tenant=slug) oppure dall'ultima selezione salvata
+        try {
+          const initial = Platform.OS === "web" && typeof window !== "undefined" ? window.location.href : await Linking.getInitialURL();
+          const fromUrl = initial ? new URL(initial).searchParams.get("tenant") : null;
+          if (fromUrl) await tenant.set(fromUrl);
+          else await tenant.load();
+        } catch {
+          await tenant.load();
+        }
+        const b = tenant.get()
+          ? await loadBrand().catch((e) => {
+              console.warn("Brand load", e);
+              return DEFAULT_BRAND;
+            })
+          : DEFAULT_BRAND;
         setBrand(b);
         await Font.loadAsync({
           CormorantGaramond_500Medium: {

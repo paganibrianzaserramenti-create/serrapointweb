@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, ActivityIndicator, TextInput, Alert, Linking } from "react-native";
+import * as ImagePicker from "expo-image-picker";
+import { Image } from "expo-image";
+import { assetUrl } from "@/src/brand";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
@@ -16,13 +19,51 @@ export default function Admin() {
   const router = useRouter();
   const { user } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<"stats" | "services" | "referrals" | "orders" | "products">("stats");
+  const [tab, setTab] = useState<"stats" | "services" | "referrals" | "orders" | "products" | "promos">("stats");
+  const [promo, setPromo] = useState({ title: "", subtitle: "", body: "", discount_label: "", image_url: "" });
+  const [promoBusy, setPromoBusy] = useState(false);
 
   const { data: stats } = useQuery({ queryKey: ["adminStats"], queryFn: api.adminStats, enabled: user?.role === "admin" });
   const { data: services } = useQuery({ queryKey: ["services"], queryFn: api.listServiceRequests, enabled: user?.role === "admin" && tab === "services" });
   const { data: refs } = useQuery({ queryKey: ["referrals"], queryFn: api.listReferrals, enabled: user?.role === "admin" && tab === "referrals" });
   const { data: orders } = useQuery({ queryKey: ["orders"], queryFn: api.listOrders, enabled: user?.role === "admin" && tab === "orders" });
   const { data: products } = useQuery({ queryKey: ["products"], queryFn: api.listProducts, enabled: user?.role === "admin" && tab === "products" });
+  const { data: promos } = useQuery({ queryKey: ["promotions"], queryFn: api.listPromotions, enabled: user?.role === "admin" && tab === "promos" });
+  const delPromo = useMutation({ mutationFn: (id: string) => api.deletePromotion(id), onSuccess: () => qc.invalidateQueries({ queryKey: ["promotions"] }) });
+
+  const pickPromoImage = async () => {
+    let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
+    if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      Alert.alert("Galleria non disponibile", "Abilita l'accesso alle foto dalle impostazioni.", [{ text: "Annulla", style: "cancel" }, { text: "Apri Impostazioni", onPress: () => Linking.openSettings() }]);
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({ quality: 0.6, base64: true, mediaTypes: ["images"] });
+    if (res.canceled || !res.assets?.[0]?.base64) return;
+    setPromoBusy(true);
+    try {
+      const r = await api.uploadBrandImage({ image_base64: res.assets[0].base64, kind: "promo", mime_type: res.assets[0].mimeType || "image/jpeg" });
+      setPromo((p) => ({ ...p, image_url: r.url }));
+    } catch (e: any) {
+      Alert.alert("Caricamento non riuscito", e.message);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
+
+  const createPromo = async () => {
+    if (!promo.title.trim() || !promo.body.trim()) return Alert.alert("Campi mancanti", "Titolo e descrizione sono obbligatori.");
+    setPromoBusy(true);
+    try {
+      await api.createPromotion({ ...promo, image_url: promo.image_url ? assetUrl(promo.image_url) : "" });
+      setPromo({ title: "", subtitle: "", body: "", discount_label: "", image_url: "" });
+      qc.invalidateQueries({ queryKey: ["promotions"] });
+    } catch (e: any) {
+      Alert.alert("Errore", e.message);
+    } finally {
+      setPromoBusy(false);
+    }
+  };
 
   const updService = useMutation({
     mutationFn: ({ id, status }: any) => api.updateServiceStatus(id, { status }),
@@ -74,6 +115,7 @@ export default function Admin() {
           { k: "services", label: "Richieste" },
           { k: "referrals", label: "Referenze" },
           { k: "products", label: "Prodotti" },
+          { k: "promos", label: "Offerte" },
         ].map((t) => (
           <Pressable key={t.k} testID={`admin-tab-${t.k}`} onPress={() => setTab(t.k as any)} style={[styles.tab, tab === t.k && styles.tabActive]}>
             <Text style={[styles.tabText, tab === t.k && styles.tabTextActive]}>{t.label}</Text>
@@ -176,6 +218,44 @@ export default function Admin() {
           </View>
         )}
 
+        {tab === "promos" && (
+          <View>
+            <Text style={styles.itemTitle}>Nuova offerta</Text>
+            {[
+              { k: "title", ph: "Titolo (es. Promo estate pergole)" },
+              { k: "subtitle", ph: "Sottotitolo (es. Fino al 30 settembre)" },
+              { k: "discount_label", ph: "Etichetta sconto (es. -15%)" },
+              { k: "body", ph: "Descrizione dell'offerta", multiline: true },
+            ].map((f) => (
+              <TextInput key={f.k} testID={`promo-${f.k}`} value={(promo as any)[f.k]} onChangeText={(v) => setPromo({ ...promo, [f.k]: v })} placeholder={f.ph} placeholderTextColor={colors.muted} multiline={f.multiline} style={styles.input} />
+            ))}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.md }}>
+              {promo.image_url ? <Image source={{ uri: assetUrl(promo.image_url) }} style={{ width: 72, height: 54 }} contentFit="cover" /> : null}
+              <Pressable testID="promo-image" onPress={pickPromoImage} style={styles.actBtn}>
+                <Text style={styles.actText}>{promo.image_url ? "Cambia foto" : "Aggiungi foto"}</Text>
+              </Pressable>
+            </View>
+            <Pressable testID="promo-create" onPress={createPromo} disabled={promoBusy} style={[styles.approveBtn, { marginTop: spacing.lg }]}>
+              {promoBusy ? <ActivityIndicator color={colors.onBrand} /> : <Text style={styles.approveText}>Pubblica offerta</Text>}
+            </Pressable>
+            <Text style={[styles.itemTitle, { marginTop: spacing.xxl }]}>Offerte pubblicate</Text>
+            {(promos || []).map((p: any) => (
+              <View key={p.id} style={[styles.itemCard, { marginTop: spacing.md }]} testID={`admin-promo-${p.id}`}>
+                <View style={{ flexDirection: "row", alignItems: "flex-start" }}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.itemMeta}>{p.discount_label || "Offerta"}{p.subtitle ? ` · ${p.subtitle}` : ""}</Text>
+                    <Text style={styles.itemTitle}>{p.title}</Text>
+                    <Text style={styles.itemMetaSmall}>{p.body}</Text>
+                  </View>
+                  <Pressable testID={`admin-promo-del-${p.id}`} onPress={() => delPromo.mutate(p.id)} style={{ padding: spacing.sm }}>
+                    <Feather name="trash-2" size={18} color={colors.muted} />
+                  </Pressable>
+                </View>
+              </View>
+            ))}
+          </View>
+        )}
+
         {tab === "products" && (
           (products || []).length === 0 ? (
             <Text style={{ color: colors.muted, fontFamily: fonts.body }}>Nessun prodotto.</Text>
@@ -240,6 +320,7 @@ const styles = StyleSheet.create({
   brandCardSub: { fontFamily: fonts.body, fontSize: 12, color: colors.onBrand, opacity: 0.85, marginTop: 2 },
   hint: { fontFamily: fonts.body, fontSize: 12, color: colors.muted, marginTop: spacing.md, lineHeight: 17 },
   note: { fontFamily: fonts.body, fontSize: 12, color: colors.onSurfaceSecondary, marginTop: spacing.sm, fontStyle: "italic" },
+  input: { borderBottomWidth: 1, borderBottomColor: colors.border, paddingVertical: spacing.md, fontFamily: fonts.body, fontSize: 15, color: colors.onSurface },
   itemMetaSmall: { fontFamily: fonts.body, fontSize: 11, color: colors.muted, marginTop: 4 },
   statCard: { padding: spacing.lg, backgroundColor: colors.surfaceSecondary, flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
   statLabel: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.onSurfaceSecondary },

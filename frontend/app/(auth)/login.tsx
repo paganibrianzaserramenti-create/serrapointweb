@@ -3,6 +3,7 @@ import { View, Text, TextInput, StyleSheet, Pressable, KeyboardAvoidingView, Pla
 import { useRouter, Link } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "@/src/auth";
+import { tenant } from "@/src/api";
 import { useBrand, assetUrl } from "@/src/brand";
 import { Image } from "expo-image";
 import { colors, fonts, spacing, radius } from "@/src/theme";
@@ -82,6 +83,18 @@ export default function Login() {
             </Text>
           </Pressable>
         </Link>
+        <Pressable
+          testID="go-change-tenant"
+          onPress={async () => {
+            await tenant.set(null);
+            router.replace("/(auth)/welcome");
+          }}
+          style={{ paddingVertical: spacing.md, minHeight: 44, justifyContent: "center" }}
+        >
+          <Text style={styles.linkCenter}>
+            Non è la tua azienda? <Text style={{ color: colors.brand, fontFamily: fonts.bodySemi }}>Cambia azienda</Text>
+          </Text>
+        </Pressable>
       </ScrollView>
     </KeyboardAvoidingView>
   );

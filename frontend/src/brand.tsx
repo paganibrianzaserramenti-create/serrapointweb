@@ -19,12 +19,15 @@ export type Brand = {
   website: string;
   hours: string;
   notification_signature: string;
+  whatsapp: string;
+  gallery: string[];
   product_types: ProductType[];
   order_phases: OrderPhase[];
+  tenant?: { slug: string; name: string; status: string };
 };
 
 export const DEFAULT_BRAND: Brand = {
-  company_name: "Serramenti",
+  company_name: "SerraPoint",
   tagline: "",
   welcome_message: "Accedi al tuo servizio di manutenzione.",
   logo_url: "",
@@ -37,6 +40,8 @@ export const DEFAULT_BRAND: Brand = {
   website: "",
   hours: "",
   notification_signature: "",
+  whatsapp: "",
+  gallery: [],
   order_phases: [],
   product_types: [
     { key: "finestra", label: "Finestra", icon: "layout", usage: [], maintenance: [] },

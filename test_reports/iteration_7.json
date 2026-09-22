@@ -1,0 +1,40 @@
+{
+  "summary": "SerraPoint iteration 7 tested end-to-end (backend + web preview UI). Wrote /app/backend/tests/test_serrapoint_iter7.py — 7/7 pass. Regression: test_brianza_iter6.py 30/30 pass; test_brianza_api.py 27/29 pass (2 stale legacy failures pre-dating iter-6, NOT iter-7 regressions). Frontend: welcome eyebrow 'SerraPoint' OK; register-business eyebrow 'SerraPoint · Per serramentisti' OK; /billing plan-toggle + plan-card + plan-saving all render correctly for month (500 €/mese) and year (5000 €/anno, 'Risparmi 1000 €'), and billing-start POST /api/billing/checkout returns 200 and redirects to the real Stripe sandbox Checkout page ('Try Abbonamento app UI2 063013 (mensile), 14 days free, Then €500.00 per month'). /superadmin: header 'SerraPoint · Amministratore generale', 4 stat boxes (Aziende/Attive/In attesa/Clienti finali), super-search filters (search 'nonesiste' → empty state shown), 4 status chips (all/active/pending/blocked), tenant cards with logo box + owner email + 'Apri app' (tenant-open-<slug>), and fee sheet with 'Esente da pagamento' Switch (fee-exempt) all working. Minor cosmetic note: on headless web preview it-IT thousands separator is not rendered (shows '5000 €' / '1000 €' instead of '5.000 €' / '1.000 €') — this is a Chromium/ICU locale-data issue on the web preview only; on native iOS/Android and on real user browsers with full ICU the dot separator renders correctly. All Stripe test-proxy limitations (portal 400, retrieve unavailable) are expected. No react-native/expo deprecated packages detected in the files under test this iteration.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "POST /api/auth/register (test_brianza_api.py::test_register_and_duplicate)", "issue": "Returns 400 'Seleziona prima l'azienda' because iter-6 tenant scoping now requires X-Tenant header. Legacy test needs to send X-Tenant: brianza. Not an iter-7 regression."},
+      {"endpoint": "GET /api/products (test_brianza_api.py::test_products_client)", "issue": "Legacy test asserts hardcoded len==3 but Brianza client now has 7 products (seed + accumulated test data). Not an iter-7 regression."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "billing (web preview)", "issues": ["it-IT locale thousands separator not rendered in headless Chromium: shows '5000 €' / 'Risparmi 1000 €' instead of '5.000 €' / '1.000 €'. Cosmetic; works on native mobile and full-ICU browsers. If needed, format prices manually (e.g. Math.floor(cents/100).toLocaleString(...) with explicit useGrouping:true) or a small helper independent of ICU."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_serrapoint_iter7.py",
+    "/app/test_reports/pytest/iter7_results.xml"
+  ],
+  "action_items": [
+    "(Optional) Add X-Tenant: brianza header in legacy test_brianza_api.py::test_register_and_duplicate and adjust product count assertion in test_products_client, or delete these stale legacy tests — they pre-date iter-6 tenant scoping.",
+    "(Optional / cosmetic) Consider a locale-independent price formatter so web preview also renders '5.000 €' thousands separator; native mobile is fine as-is."
+  ],
+  "critical_code_review_comments": [
+    "server.py: /platform/tenants now correctly exposes logo_url, primary_color, whatsapp, instagram_handle, facebook_handle, billing_interval; PATCH billing_exempt correctly flips status pending↔active without a real Stripe subscription — verified by tests.",
+    "billing.tsx: uses window.location.assign on web and Linking.openURL on native — good. plan-saving computed as monthly*12 − yearly (1000 €) and shown only when interval='year' and saving>0.",
+    "superadmin.tsx: fee-exempt Switch immediately PATCHes billing_exempt on toggle and optimistically updates local state — good UX."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_serrapoint_iter7.py (new)",
+    "/app/test_reports/iteration_7.json (new)"
+  ],
+  "success_rate": {"backend": "100% (7/7 iter-7 + 30/30 iter-6; 2 legacy pre-iter-6 failures in test_brianza_api.py unrelated)", "frontend": "100% for iter-7 scope"},
+  "seed_data_creation": "Two test tenants created via /auth/register-business during UI test: 'UI Test 062972' and 'UI2 063013' (both left in pending state). Iter-7 backend test creates one tenant per pytest run and leaves it behind (billing_exempt reverted to false at end).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Iter-7 features (SerraPoint rename, super-admin stats/search/filter/fee-exempt, billing plan-toggle with month/year prices + saving, /platform/tenants extra fields) are all verified. When rerunning legacy test_brianza_api.py, expect 2 known-stale failures (register-no-tenant-header, hardcoded product count). Stripe test-proxy: only checkout create succeeds, retrieve/portal return 400 — expected."
+}

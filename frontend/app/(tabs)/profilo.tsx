@@ -26,11 +26,18 @@ export default function Profilo() {
     { icon: "help-circle", label: "Domande frequenti", href: "/faq" as const, testID: "p-faq" },
     { icon: "gift", label: "Referenze", href: "/referrals" as const, testID: "p-referrals" },
     { icon: "tool", label: "Storico assistenze", href: "/(tabs)/servizio" as const, testID: "p-history" },
-    ...(user?.role === "admin" ? [{ icon: "shield", label: "Pannello Admin", href: "/admin" as const, testID: "p-admin" }] : []),
+    ...(user?.role === "admin"
+      ? [
+          { icon: "shield", label: "Pannello Admin", href: "/admin" as const, testID: "p-admin" },
+          { icon: "credit-card", label: "Abbonamento app", href: "/billing" as const, testID: "p-billing" },
+          { icon: "grid", label: "QR e link della mia azienda", href: "/my-qr" as const, testID: "p-qr" },
+        ]
+      : []),
   ];
 
   const contacts = [
     { icon: "phone", value: brand.phone, onPress: () => Linking.openURL(`tel:${brand.phone.replace(/\s/g, "")}`) },
+    { icon: "message-circle", value: brand.whatsapp ? `WhatsApp ${brand.whatsapp}` : "", onPress: () => Linking.openURL(`https://wa.me/${brand.whatsapp.replace(/[^\d]/g, "")}`) },
     { icon: "mail", value: brand.email, onPress: () => Linking.openURL(`mailto:${brand.email}`) },
     { icon: "map-pin", value: brand.address, onPress: () => Linking.openURL(`https://maps.google.com/?q=${encodeURIComponent(brand.address)}`) },
     { icon: "globe", value: brand.website, onPress: () => Linking.openURL(brand.website.startsWith("http") ? brand.website : `https://${brand.website}`) },

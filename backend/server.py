@@ -11,7 +11,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import List, Optional, Literal
 
-from fastapi import FastAPI, APIRouter, Depends, HTTPException, status
+from fastapi import FastAPI, APIRouter, Depends, HTTPException, status, Header, Request
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from starlette.middleware.cors import CORSMiddleware
 from dotenv import load_dotenv
@@ -37,7 +37,80 @@ ADMIN_EMAIL = os.environ.get("ADMIN_EMAIL", "admin@brianzaserramenti.it").lower(
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "BrianzaAdmin2026!")
 
 client = AsyncIOMotorClient(MONGO_URL)
-db = client[DB_NAME]
+raw_db = client[DB_NAME]
+
+# ------------------- Multi-tenant scoping -------------------
+# Ogni documento porta `tenant_id`; il tenant corrente è in un ContextVar impostato
+# dall'autenticazione (o dall'header X-Tenant per gli endpoint pubblici). Il wrapper
+# aggiunge automaticamente il filtro/campo tenant_id a tutte le query.
+import contextvars
+
+current_tenant: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("current_tenant", default=None)
+UNSCOPED_COLLECTIONS = {"tenants", "stripe_events", "platform_settings", "brand_assets"}
+
+
+class ScopedCollection:
+    def __init__(self, col, name: str):
+        self._col = col
+        self._name = name
+
+    def _flt(self, flt):
+        tid = current_tenant.get()
+        if tid is None or self._name in UNSCOPED_COLLECTIONS:
+            return flt if flt is not None else {}
+        flt = dict(flt or {})
+        flt.setdefault("tenant_id", tid)
+        return flt
+
+    def _doc(self, d: dict) -> dict:
+        tid = current_tenant.get()
+        if tid is not None and self._name not in UNSCOPED_COLLECTIONS:
+            d.setdefault("tenant_id", tid)
+        return d
+
+    def find(self, flt=None, *a, **k):
+        return self._col.find(self._flt(flt), *a, **k)
+
+    def find_one(self, flt=None, *a, **k):
+        return self._col.find_one(self._flt(flt), *a, **k)
+
+    def count_documents(self, flt=None, *a, **k):
+        return self._col.count_documents(self._flt(flt), *a, **k)
+
+    def update_one(self, flt, upd, *a, **k):
+        return self._col.update_one(self._flt(flt), upd, *a, **k)
+
+    def update_many(self, flt, upd, *a, **k):
+        return self._col.update_many(self._flt(flt), upd, *a, **k)
+
+    def delete_one(self, flt, *a, **k):
+        return self._col.delete_one(self._flt(flt), *a, **k)
+
+    def delete_many(self, flt, *a, **k):
+        return self._col.delete_many(self._flt(flt), *a, **k)
+
+    def insert_one(self, d, *a, **k):
+        return self._col.insert_one(self._doc(d), *a, **k)
+
+    def insert_many(self, docs, *a, **k):
+        return self._col.insert_many([self._doc(d) for d in docs], *a, **k)
+
+    def __getattr__(self, n):
+        return getattr(self._col, n)
+
+
+class ScopedDB:
+    def __init__(self, raw):
+        self._raw = raw
+
+    def __getattr__(self, name):
+        return ScopedCollection(getattr(self._raw, name), name)
+
+    def __getitem__(self, name):
+        return ScopedCollection(self._raw[name], name)
+
+
+db = ScopedDB(raw_db)
 
 pwd = CryptContext(schemes=["bcrypt"], deprecated="auto")
 bearer = HTTPBearer(auto_error=False)
@@ -115,6 +188,7 @@ def public_user(u: dict) -> dict:
         "name": u.get("name", ""),
         "phone": u.get("phone", ""),
         "role": u["role"],
+        "tenant_id": u.get("tenant_id"),
         "referral_code": u.get("referral_code", ""),
         "reward_points": u.get("reward_points", 0),
         "contract_status": u.get("contract_status", "active"),
@@ -122,7 +196,77 @@ def public_user(u: dict) -> dict:
     }
 
 
-async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> dict:
+# ------------------- Tenants (talleri / aziende clienti) -------------------
+DEFAULT_TENANT_SLUG = "brianza"
+TRIAL_DAYS = 14
+BILLING_ALLOWED_PREFIXES = ("/api/auth/me", "/api/auth/refresh", "/api/billing", "/api/tenants/me", "/api/register-push")
+
+
+def slugify(s: str) -> str:
+    import unicodedata
+    s = unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    s = "".join(ch if ch.isalnum() else "-" for ch in s.lower()).strip("-")
+    while "--" in s:
+        s = s.replace("--", "-")
+    return s[:40] or "azienda"
+
+
+def tenant_effective_status(t: dict) -> str:
+    """active | blocked | pending. Il blocco manuale del super admin prevale su tutto."""
+    if t.get("manual_block"):
+        return "blocked"
+    if t.get("billing_exempt"):
+        return "active"
+    bs = t.get("billing_status")
+    if bs in ("active", "trialing"):
+        return "active"
+    if bs is None:
+        return "pending"
+    return "blocked"
+
+
+async def get_settings() -> dict:
+    s = await db.platform_settings.find_one({"id": "settings"}, {"_id": 0})
+    if not s:
+        s = {"id": "settings", "default_monthly_cents": 50000, "default_yearly_cents": 500000}
+        await db.platform_settings.insert_one(dict(s))
+    return s
+
+
+async def tenant_public(t: dict) -> dict:
+    s = await get_settings()
+    return {
+        "id": t["id"],
+        "slug": t["slug"],
+        "name": t["name"],
+        "status": tenant_effective_status(t),
+        "manual_block": bool(t.get("manual_block")),
+        "billing_status": t.get("billing_status"),
+        "billing_exempt": bool(t.get("billing_exempt")),
+        "billing_interval": t.get("billing_interval"),
+        "monthly_cents": t.get("monthly_cents") or s["default_monthly_cents"],
+        "yearly_cents": t.get("yearly_cents") or s["default_yearly_cents"],
+        "custom_price": bool(t.get("monthly_cents") or t.get("yearly_cents")),
+        "trial_end": t.get("trial_end"),
+        "current_period_end": t.get("current_period_end"),
+        "has_subscription": bool(t.get("stripe_subscription_id")),
+        "created_at": t.get("created_at"),
+    }
+
+
+async def resolve_tenant_slug(x_tenant: Optional[str] = Header(default=None), tenant: Optional[str] = None) -> Optional[dict]:
+    """Per gli endpoint pubblici: tenant da header X-Tenant o query ?tenant=. Imposta il ContextVar."""
+    slug = (x_tenant or tenant or "").strip().lower()
+    if not slug:
+        return None
+    t = await db.tenants.find_one({"slug": slug}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    current_tenant.set(t["id"])
+    return t
+
+
+async def get_current_user(request: Request, creds: Optional[HTTPAuthorizationCredentials] = Depends(bearer)) -> dict:
     if not creds:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
     try:
@@ -131,9 +275,23 @@ async def get_current_user(creds: Optional[HTTPAuthorizationCredentials] = Depen
             raise ValueError("wrong type")
     except Exception:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired token")
-    u = await db.users.find_one({"id": payload["sub"]}, {"_id": 0})
+    u = await raw_db.users.find_one({"id": payload["sub"]}, {"_id": 0})
     if not u:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+    current_tenant.set(u.get("tenant_id"))
+    if u["role"] != "superadmin":
+        t = await db.tenants.find_one({"id": u.get("tenant_id")}, {"_id": 0})
+        if not t:
+            raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Azienda non trovata")
+        u["_tenant"] = t
+        if tenant_effective_status(t) != "active" and not request.url.path.startswith(BILLING_ALLOWED_PREFIXES):
+            raise HTTPException(status.HTTP_402_PAYMENT_REQUIRED, "tenant_blocked")
+    return u
+
+
+async def require_superadmin(u: dict = Depends(get_current_user)) -> dict:
+    if u.get("role") != "superadmin":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Super admin only")
     return u
 
 
@@ -288,13 +446,15 @@ class BrandIn(BaseModel):
     website: Optional[str] = None
     hours: Optional[str] = None
     notification_signature: Optional[str] = None
+    whatsapp: Optional[str] = None
+    gallery: Optional[List[str]] = None
     product_types: Optional[List[ProductTypeIn]] = None
     order_phases: Optional[List[OrderPhaseIn]] = None
 
 
 class BrandUploadIn(BaseModel):
     image_base64: str
-    kind: Literal["logo", "hero"]
+    kind: Literal["logo", "hero", "gallery", "promo"]
     mime_type: str = "image/jpeg"
 
 
@@ -314,14 +474,19 @@ class SocialConnectIn(BaseModel):
 
 # ------------------- Auth Routes -------------------
 @api.post("/auth/register")
-async def register(payload: RegisterIn):
+async def register(payload: RegisterIn, t: Optional[dict] = Depends(resolve_tenant_slug)):
+    if not t:
+        raise HTTPException(400, "Seleziona prima l'azienda (codice o QR)")
+    if tenant_effective_status(t) != "active":
+        raise HTTPException(402, "tenant_blocked")
     email = payload.email.lower().strip()
     if await db.users.find_one({"email": email}):
         raise HTTPException(409, "Email già registrata")
     user_id = make_id()
-    ref_code = f"BRZ{user_id[:6].upper()}"
+    ref_code = f"{t['slug'][:3].upper()}{user_id[:6].upper()}"
     user = {
         "id": user_id,
+        "tenant_id": t["id"],
         "email": email,
         "password_hash": pwd.hash(payload.password),
         "name": payload.name,
@@ -355,9 +520,15 @@ async def register(payload: RegisterIn):
 
 
 @api.post("/auth/login")
-async def login(payload: Credentials):
+async def login(payload: Credentials, t: Optional[dict] = Depends(resolve_tenant_slug)):
     email = payload.email.lower().strip()
-    u = await db.users.find_one({"email": email})
+    u = None
+    if t:
+        u = await db.users.find_one({"email": email})
+    if not u:
+        # super admin (senza tenant) oppure login senza tenant selezionato: cerca ovunque
+        u = await raw_db.users.find_one({"email": email, "role": "superadmin"}, {"_id": 0}) or \
+            (None if t else await raw_db.users.find_one({"email": email}, {"_id": 0}))
     if not u or not pwd.verify(payload.password, u["password_hash"]):
         raise HTTPException(401, "Credenziali non valide")
     return token_pair(u)
@@ -371,7 +542,7 @@ async def refresh(payload: RefreshIn):
             raise ValueError()
     except Exception:
         raise HTTPException(401, "Token non valido")
-    u = await db.users.find_one({"id": p["sub"]}, {"_id": 0})
+    u = await raw_db.users.find_one({"id": p["sub"]}, {"_id": 0})
     if not u:
         raise HTTPException(401, "Utente non trovato")
     return token_pair(u)
@@ -379,7 +550,358 @@ async def refresh(payload: RefreshIn):
 
 @api.get("/auth/me")
 async def me(u=Depends(get_current_user)):
-    return public_user(u)
+    out = public_user(u)
+    if u.get("_tenant"):
+        out["tenant"] = await tenant_public(u["_tenant"])
+    return out
+
+
+# ------------------- Registrazione azienda, Billing Stripe, QR, Pannello generale -------------------
+import stripe
+import qrcode
+from io import BytesIO
+
+stripe.api_key = os.environ.get("STRIPE_API_KEY", "")
+STRIPE_TEST_PROXY = "sk_test_emergent" in stripe.api_key
+if STRIPE_TEST_PROXY:
+    # Chiave di test Emergent: passa dal proxy integrazioni, che supporta SOLO la creazione di Checkout Session.
+    # In produzione inserire la propria chiave live: si attivano verifica server-side, webhook e portale clienti.
+    stripe.api_base = "https://integrations.emergentagent.com/stripe"
+STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
+PUBLIC_APP_URL = (os.environ.get("PUBLIC_APP_URL") or "").rstrip("/")
+
+
+class RegisterBusinessIn(BaseModel):
+    company_name: str = Field(min_length=2, max_length=80)
+    name: str
+    email: EmailStr
+    password: str = Field(min_length=8)
+    phone: Optional[str] = ""
+
+
+class CheckoutIn(BaseModel):
+    interval: Literal["month", "year"] = "month"
+
+
+class TenantPatchIn(BaseModel):
+    manual_block: Optional[bool] = None
+    name: Optional[str] = None
+    monthly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    yearly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    billing_exempt: Optional[bool] = None
+
+
+class SettingsIn(BaseModel):
+    default_monthly_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)
+    default_yearly_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)
+
+
+def tenant_link(slug: str) -> str:
+    return f"{PUBLIC_APP_URL}/?tenant={slug}"
+
+
+async def tenant_price_cents(t: dict, interval: str) -> int:
+    s = await get_settings()
+    if interval == "year":
+        return int(t.get("yearly_cents") or s["default_yearly_cents"])
+    return int(t.get("monthly_cents") or s["default_monthly_cents"])
+
+
+@api.post("/auth/register-business")
+async def register_business(payload: RegisterBusinessIn):
+    """Un nuovo serramentista registra la propria azienda: crea tenant + admin + brand di default."""
+    email = payload.email.lower().strip()
+    base = slugify(payload.company_name)
+    slug = base
+    n = 1
+    while await db.tenants.find_one({"slug": slug}):
+        n += 1
+        slug = f"{base}-{n}"
+    tenant = {
+        "id": make_id(), "slug": slug, "name": payload.company_name.strip(),
+        "manual_block": False, "billing_exempt": False, "billing_status": None,
+        "stripe_customer_id": None, "stripe_subscription_id": None,
+        "monthly_cents": None, "yearly_cents": None, "billing_interval": None,
+        "trial_end": None, "current_period_end": None,
+        "owner_email": email, "created_at": now_utc().isoformat(),
+    }
+    await db.tenants.insert_one(dict(tenant))
+    current_tenant.set(tenant["id"])
+    user_id = make_id()
+    user = {
+        "id": user_id, "tenant_id": tenant["id"], "email": email, "password_hash": pwd.hash(payload.password),
+        "name": payload.name, "phone": payload.phone or "", "role": "admin",
+        "referral_code": f"{slug[:3].upper()}{user_id[:6].upper()}", "referred_by": None, "reward_points": 0,
+        "contract_status": "active", "contract_expires": None, "created_at": now_utc().isoformat(),
+    }
+    await db.users.insert_one(user)
+    b = dict(DEFAULT_BRAND)
+    b.update({"company_name": tenant["name"], "tagline": "", "logo_url": "", "phone": payload.phone or "", "email": email,
+              "address": "", "website": "", "hours": "", "notification_signature": f"Il team di {tenant['name']}",
+              "updated_at": now_utc().isoformat()})
+    await db.brand.insert_one(b)
+    out = token_pair(user)
+    out["user"]["tenant"] = await tenant_public(tenant)
+    return out
+
+
+@api.get("/t/{slug}")
+async def tenant_lookup(slug: str):
+    t = await db.tenants.find_one({"slug": slug.lower().strip()}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    current_tenant.set(t["id"])
+    b = await get_brand_doc()
+    return {"slug": t["slug"], "name": t["name"], "status": tenant_effective_status(t), "logo_url": b.get("logo_url", ""), "primary_color": b.get("primary_color")}
+
+
+@api.get("/t/{slug}/qr.png")
+async def tenant_qr(slug: str):
+    t = await db.tenants.find_one({"slug": slug.lower().strip()}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    img = qrcode.make(tenant_link(t["slug"]), box_size=12, border=2)
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    return Response(content=buf.getvalue(), media_type="image/png",
+                    headers={"Content-Disposition": f'inline; filename="qr-{t["slug"]}.png"', "Cache-Control": "public, max-age=3600"})
+
+
+@api.get("/tenants/me")
+async def my_tenant(u=Depends(require_admin)):
+    t = u.get("_tenant")
+    out = await tenant_public(t)
+    out["link"] = tenant_link(t["slug"])
+    out["qr_url"] = f"{PUBLIC_APP_URL}/api/t/{t['slug']}/qr.png"
+    return out
+
+
+def _stripe_price(t: dict, interval: str, amount: int):
+    return stripe.Price.create(
+        currency="eur", unit_amount=amount, recurring={"interval": interval},
+        product_data={"name": f"Abbonamento app {t['name']}"}, metadata={"tenant_id": t["id"]})
+
+
+@api.post("/billing/checkout")
+async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
+    t = u["_tenant"]
+    if not stripe.api_key:
+        raise HTTPException(500, "Stripe non configurato")
+    amount = await tenant_price_cents(t, payload.interval)
+    if amount < 50:
+        raise HTTPException(400, "Tariffa non configurata")
+    trial = TRIAL_DAYS if not t.get("trial_used") else None
+    sub_data: dict = {"metadata": {"tenant_id": t["id"]}}
+    if trial:
+        sub_data["trial_period_days"] = trial
+    params: dict = dict(
+        mode="subscription",
+        line_items=[{"price_data": {"currency": "eur", "unit_amount": amount, "recurring": {"interval": payload.interval},
+                                    "product_data": {"name": f"Abbonamento app {t['name']} ({'annuale' if payload.interval == 'year' else 'mensile'})"}},
+                     "quantity": 1}],
+        subscription_data=sub_data, metadata={"tenant_id": t["id"]},
+        success_url=f"{PUBLIC_APP_URL}/billing-return?session_id={{CHECKOUT_SESSION_ID}}&tenant={t['slug']}",
+        cancel_url=f"{PUBLIC_APP_URL}/billing-return?cancelled=1&tenant={t['slug']}",
+    )
+    try:
+        if not STRIPE_TEST_PROXY:
+            customer_id = t.get("stripe_customer_id")
+            if not customer_id:
+                c = await run_in_threadpool(lambda: stripe.Customer.create(name=t["name"], email=t.get("owner_email") or u["email"], metadata={"tenant_id": t["id"]}))
+                customer_id = c.id
+                await db.tenants.update_one({"id": t["id"]}, {"$set": {"stripe_customer_id": customer_id}})
+            params["customer"] = customer_id
+        else:
+            params["customer_email"] = t.get("owner_email") or u["email"]
+        session = await run_in_threadpool(lambda: stripe.checkout.Session.create(**params))
+    except stripe.error.StripeError as e:
+        logger.exception("Stripe checkout failed")
+        raise HTTPException(502, f"Stripe: {getattr(e, 'user_message', None) or str(e)}")
+    await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_interval": payload.interval, "last_checkout_session": session.id,
+                                                           "last_checkout_amount": amount}})
+    return {"url": session.url, "session_id": session.id, "test_mode": STRIPE_TEST_PROXY}
+
+
+async def apply_subscription(tid: str, sub) -> None:
+    status_ = sub["status"]
+    upd = {
+        "stripe_subscription_id": sub["id"], "billing_status": status_,
+        "stripe_customer_id": sub["customer"],
+        "trial_end": datetime.fromtimestamp(sub["trial_end"], tz=timezone.utc).isoformat() if sub.get("trial_end") else None,
+        "current_period_end": datetime.fromtimestamp(sub["current_period_end"], tz=timezone.utc).isoformat() if sub.get("current_period_end") else None,
+        "trial_used": True,
+    }
+    items = sub.get("items", {}).get("data", [])
+    if items:
+        upd["stripe_subscription_item_id"] = items[0]["id"]
+        upd["billing_interval"] = items[0]["price"]["recurring"]["interval"]
+    await db.tenants.update_one({"id": tid}, {"$set": upd})
+
+
+@api.get("/billing/confirm")
+async def billing_confirm(session_id: str, u=Depends(require_admin)):
+    """Verifica lato server la sessione Checkout (fallback se il webhook non è ancora arrivato)."""
+    t = u["_tenant"]
+    if STRIPE_TEST_PROXY:
+        # Il proxy di test non permette di rileggere la sessione: accettiamo solo la sessione creata da noi per questo tenant.
+        if session_id != t.get("last_checkout_session"):
+            raise HTTPException(403, "Sessione non riconosciuta")
+        trial_end = now_utc() + timedelta(days=TRIAL_DAYS)
+        await db.tenants.update_one({"id": t["id"]}, {"$set": {
+            "billing_status": "trialing", "stripe_subscription_id": f"test_{session_id[-12:]}",
+            "trial_end": trial_end.isoformat(), "current_period_end": trial_end.isoformat(), "trial_used": True}})
+        t2 = await db.tenants.find_one({"id": t["id"]}, {"_id": 0})
+        return await tenant_public(t2)
+    try:
+        session = await run_in_threadpool(lambda: stripe.checkout.Session.retrieve(session_id, expand=["subscription"]))
+    except stripe.error.StripeError as e:
+        raise HTTPException(400, f"Sessione non valida: {e}")
+    if (session.get("metadata") or {}).get("tenant_id") != t["id"]:
+        raise HTTPException(403, "Sessione non appartiene a questa azienda")
+    sub = session.get("subscription")
+    if not sub:
+        return {"status": "pending"}
+    await apply_subscription(t["id"], sub)
+    t2 = await db.tenants.find_one({"id": t["id"]}, {"_id": 0})
+    return await tenant_public(t2)
+
+
+@api.post("/billing/portal")
+async def billing_portal(u=Depends(require_admin)):
+    t = u["_tenant"]
+    if STRIPE_TEST_PROXY:
+        raise HTTPException(400, "Portale clienti disponibile con la chiave Stripe live")
+    if not t.get("stripe_customer_id"):
+        raise HTTPException(400, "Nessun abbonamento attivo")
+    try:
+        p = await run_in_threadpool(lambda: stripe.billing_portal.Session.create(
+            customer=t["stripe_customer_id"], return_url=f"{PUBLIC_APP_URL}/?tenant={t['slug']}"))
+    except stripe.error.StripeError as e:
+        raise HTTPException(502, f"Stripe: {e}")
+    return {"url": p.url}
+
+
+@api.get("/billing/status")
+async def billing_status(u=Depends(require_admin)):
+    t = await db.tenants.find_one({"id": u["_tenant"]["id"]}, {"_id": 0})
+    if t.get("stripe_subscription_id") and stripe.api_key and not STRIPE_TEST_PROXY:
+        try:
+            sub = await run_in_threadpool(lambda: stripe.Subscription.retrieve(t["stripe_subscription_id"]))
+            await apply_subscription(t["id"], sub)
+            t = await db.tenants.find_one({"id": t["id"]}, {"_id": 0})
+        except stripe.error.StripeError as e:
+            logger.warning(f"Stripe status refresh failed: {e}")
+    return await tenant_public(t)
+
+
+@app.post("/api/stripe/webhook")
+async def stripe_webhook(request: Request):
+    raw = await request.body()
+    sig = request.headers.get("stripe-signature", "")
+    try:
+        if STRIPE_WEBHOOK_SECRET:
+            event = stripe.Webhook.construct_event(raw, sig, STRIPE_WEBHOOK_SECRET)
+        else:
+            # Senza secret configurato: accetta solo eventi verificabili rileggendoli da Stripe
+            parsed = json.loads(raw)
+            event = await run_in_threadpool(lambda: stripe.Event.retrieve(parsed["id"]))
+    except Exception:
+        raise HTTPException(400, "Webhook non valido")
+    try:
+        await db.stripe_events.insert_one({"event_id": event["id"], "type": event["type"], "received_at": now_utc().isoformat()})
+    except Exception:
+        return {"received": True, "duplicate": True}
+
+    typ, obj = event["type"], event["data"]["object"]
+    if typ == "checkout.session.completed":
+        tid = (obj.get("metadata") or {}).get("tenant_id")
+        if tid and obj.get("subscription"):
+            sub = await run_in_threadpool(lambda: stripe.Subscription.retrieve(obj["subscription"]))
+            await apply_subscription(tid, sub)
+    elif typ in ("invoice.paid", "invoice.payment_failed"):
+        sid = obj.get("subscription") or ((obj.get("parent") or {}).get("subscription_details") or {}).get("subscription")
+        if sid:
+            t = await db.tenants.find_one({"stripe_subscription_id": sid}, {"_id": 0})
+            if t:
+                if typ == "invoice.payment_failed":
+                    await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_status": "past_due"}})
+                else:
+                    sub = await run_in_threadpool(lambda: stripe.Subscription.retrieve(sid))
+                    await apply_subscription(t["id"], sub)
+    elif typ in ("customer.subscription.updated", "customer.subscription.deleted", "customer.subscription.created"):
+        tid = (obj.get("metadata") or {}).get("tenant_id")
+        t = await db.tenants.find_one({"id": tid} if tid else {"stripe_subscription_id": obj["id"]}, {"_id": 0})
+        if t:
+            if typ == "customer.subscription.deleted":
+                await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_status": "canceled"}})
+            else:
+                await apply_subscription(t["id"], obj)
+    return {"received": True}
+
+
+# ---- Pannello Amministratore Generale (super admin) ----
+@api.get("/platform/tenants")
+async def platform_tenants(_=Depends(require_superadmin)):
+    tenants = await db.tenants.find({}, {"_id": 0}).sort("created_at", -1).to_list(1000)
+    out = []
+    for t in tenants:
+        v = await tenant_public(t)
+        v["clients"] = await raw_db.users.count_documents({"tenant_id": t["id"], "role": "client"})
+        v["owner_email"] = t.get("owner_email", "")
+        v["link"] = tenant_link(t["slug"])
+        v["qr_url"] = f"{PUBLIC_APP_URL}/api/t/{t['slug']}/qr.png"
+        b = await raw_db.brand.find_one({"tenant_id": t["id"], "id": "brand"}, {"_id": 0, "logo_url": 1, "primary_color": 1, "whatsapp": 1, "social": 1}) or {}
+        v["logo_url"] = b.get("logo_url", "")
+        v["primary_color"] = b.get("primary_color", "")
+        v["whatsapp"] = b.get("whatsapp", "")
+        soc = b.get("social") or {}
+        v["instagram_handle"] = soc.get("instagram_handle", "")
+        v["facebook_handle"] = soc.get("facebook_handle", "")
+        out.append(v)
+    return out
+
+
+@api.patch("/platform/tenants/{tenant_id}")
+async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depends(require_superadmin)):
+    t = await db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    upd = {k: v for k, v in payload.dict().items() if v is not None}
+    if "monthly_cents" in upd and upd["monthly_cents"] == 0:
+        upd["monthly_cents"] = None
+    if "yearly_cents" in upd and upd["yearly_cents"] == 0:
+        upd["yearly_cents"] = None
+    if upd:
+        await db.tenants.update_one({"id": tenant_id}, {"$set": upd})
+        t.update(upd)
+    # Se cambia la tariffa e c'è un abbonamento Stripe attivo, aggiorna il prezzo dal prossimo rinnovo
+    if ("monthly_cents" in upd or "yearly_cents" in upd) and t.get("stripe_subscription_id") and stripe.api_key and not STRIPE_TEST_PROXY:
+        interval = t.get("billing_interval") or "month"
+        amount = await tenant_price_cents(t, interval)
+        try:
+            price = await run_in_threadpool(_stripe_price, t, interval, amount)
+            sub = await run_in_threadpool(lambda: stripe.Subscription.retrieve(t["stripe_subscription_id"]))
+            item = sub["items"]["data"][0]
+            await run_in_threadpool(lambda: stripe.Subscription.modify(sub.id, items=[{"id": item.id, "price": price.id}], proration_behavior="none"))
+        except stripe.error.StripeError as e:
+            logger.warning(f"Stripe price update failed: {e}")
+    v = await tenant_public(t)
+    v["clients"] = await raw_db.users.count_documents({"tenant_id": t["id"], "role": "client"})
+    return v
+
+
+@api.get("/platform/settings")
+async def platform_settings(_=Depends(require_superadmin)):
+    return await get_settings()
+
+
+@api.put("/platform/settings")
+async def platform_settings_update(payload: SettingsIn, _=Depends(require_superadmin)):
+    await get_settings()
+    upd = {k: v for k, v in payload.dict().items() if v is not None}
+    if upd:
+        await db.platform_settings.update_one({"id": "settings"}, {"$set": upd})
+    return await get_settings()
 
 
 @api.post("/register-push", status_code=201)
@@ -881,6 +1403,8 @@ DEFAULT_BRAND = {
     "website": "https://www.brianzaserramenti.it",
     "hours": "Lun–Ven 8:30–12:30 / 14:00–18:00",
     "notification_signature": "Il team di Brianza Serramenti",
+    "whatsapp": "",
+    "gallery": [],
     "product_types": [
         {"key": k, "label": v["title"].split(" in ")[0].split(" ")[0] if k != "portafinestra" else "Portafinestra",
          "icon": PRODUCT_ICONS[k], "title": v["title"], "usage": v["usage"], "maintenance": v["maintenance"]}
@@ -901,6 +1425,8 @@ async def get_brand_doc() -> dict:
         b.pop("_id", None)
     if not b.get("order_phases"):
         b["order_phases"] = [dict(p) for p in ORDER_PHASES]
+    b.setdefault("whatsapp", "")
+    b.setdefault("gallery", [])
     for t in b.get("product_types", []):
         t.setdefault("maintenance_interval_months", 6)
     return b
@@ -935,12 +1461,20 @@ def _get_object(path: str) -> tuple:
     return r.content, r.headers.get("Content-Type", "application/octet-stream")
 
 
-@api.get("/brand")
-async def get_brand():
+async def brand_response(t: Optional[dict] = None) -> dict:
     b = await get_brand_doc()
     social = {**SOCIAL_DEFAULT, **(b.get("social") or {})}
     b["social"] = {"enabled": social["enabled"], "instagram_handle": social["instagram_handle"], "facebook_handle": social["facebook_handle"]}
+    if t:
+        b["tenant"] = {"slug": t["slug"], "name": t["name"], "status": tenant_effective_status(t)}
     return b
+
+
+@api.get("/brand")
+async def get_brand(t: Optional[dict] = Depends(resolve_tenant_slug)):
+    if not t and current_tenant.get() is None:
+        raise HTTPException(404, "Azienda non selezionata")
+    return await brand_response(t)
 
 
 @api.put("/brand")
@@ -971,7 +1505,7 @@ async def update_brand(payload: BrandIn, _=Depends(require_admin)):
         update["order_phases"] = [{k: v for k, v in p.items() if v is not None} for p in sorted(phases, key=lambda p: p["day"])]
     update["updated_at"] = now_utc().isoformat()
     await db.brand.update_one({"id": "brand"}, {"$set": update})
-    return await get_brand()
+    return await brand_response()
 
 
 @api.post("/brand/upload")
@@ -995,10 +1529,15 @@ async def upload_brand_image(payload: BrandUploadIn, _=Depends(require_admin)):
         raise HTTPException(502, "Caricamento immagine non riuscito")
     await db.brand_assets.insert_one({"id": fname, "path": path, "content_type": payload.mime_type, "kind": payload.kind, "created_at": now_utc().isoformat()})
     url = f"/api/brand/files/{fname}"
-    field = "logo_url" if payload.kind == "logo" else "hero_image_url"
     await get_brand_doc()
-    await db.brand.update_one({"id": "brand"}, {"$set": {field: url, "updated_at": now_utc().isoformat()}})
-    return await get_brand()
+    if payload.kind == "promo":
+        return {"url": url}
+    if payload.kind == "gallery":
+        await db.brand.update_one({"id": "brand"}, {"$push": {"gallery": url}, "$set": {"updated_at": now_utc().isoformat()}})
+    else:
+        field = "logo_url" if payload.kind == "logo" else "hero_image_url"
+        await db.brand.update_one({"id": "brand"}, {"$set": {field: url, "updated_at": now_utc().isoformat()}})
+    return await brand_response()
 
 
 @api.get("/brand/files/{fname}")
@@ -1396,9 +1935,13 @@ async def sync_maintenance_reminders(user_id: Optional[str] = None) -> None:
 
 
 async def sync_all_orders() -> None:
-    async for o in db.orders.find({"status": {"$ne": "annullato"}}, {"_id": 0}):
-        await sync_order_messages(o)
-    await sync_maintenance_reminders()
+    tenants = await db.tenants.find({}, {"_id": 0, "id": 1}).to_list(1000)
+    for t in tenants:
+        current_tenant.set(t["id"])
+        async for o in db.orders.find({"status": {"$ne": "annullato"}}, {"_id": 0}):
+            await sync_order_messages(o)
+        await sync_maintenance_reminders()
+    current_tenant.set(None)
 
 
 async def order_message_loop() -> None:
@@ -1662,15 +2205,55 @@ async def seed_data():
         ])
 
 
+SCOPED_MIGRATION = ("users", "brand", "service_requests", "referrals", "promotions", "products", "invoices",
+                    "orders", "order_messages", "social_cache", "faqs")
+SUPERADMIN_EMAIL = os.environ.get("SUPERADMIN_EMAIL", "superadmin@serramenti.app")
+SUPERADMIN_PASSWORD = os.environ.get("SUPERADMIN_PASSWORD", "SuperAdmin2026!")
+
+
+async def ensure_default_tenant() -> dict:
+    """Tenant di default (Brianza) + migrazione dei dati storici + super admin."""
+    t = await db.tenants.find_one({"slug": DEFAULT_TENANT_SLUG}, {"_id": 0})
+    if not t:
+        t = {
+            "id": make_id(), "slug": DEFAULT_TENANT_SLUG, "name": "Brianza Serramenti",
+            "manual_block": False, "billing_exempt": True, "billing_status": None,
+            "stripe_customer_id": None, "stripe_subscription_id": None,
+            "monthly_cents": None, "yearly_cents": None, "billing_interval": None,
+            "trial_end": None, "current_period_end": None, "owner_email": ADMIN_EMAIL,
+            "created_at": now_utc().isoformat(),
+        }
+        await db.tenants.insert_one(dict(t))
+    for name in SCOPED_MIGRATION:
+        await raw_db[name].update_many({"tenant_id": {"$exists": False}, "role": {"$ne": "superadmin"}}, {"$set": {"tenant_id": t["id"]}})
+    if not await raw_db.users.find_one({"role": "superadmin"}):
+        await raw_db.users.insert_one({
+            "id": make_id(), "email": SUPERADMIN_EMAIL, "password_hash": pwd.hash(SUPERADMIN_PASSWORD),
+            "name": "Amministratore Generale", "phone": "", "role": "superadmin", "tenant_id": None,
+            "referral_code": "SUPER", "reward_points": 0, "contract_status": "active", "contract_expires": None,
+            "created_at": now_utc().isoformat(),
+        })
+    return t
+
+
 @app.on_event("startup")
 async def on_start():
-    await db.users.create_index("email", unique=True)
+    try:
+        await raw_db.users.drop_index("email_1")  # email univoca per tenant, non globale
+    except Exception:
+        pass
+    await db.users.create_index([("tenant_id", 1), ("email", 1)], unique=True)
     await db.users.create_index("referral_code")
     await db.orders.create_index("user_id")
     await db.order_messages.create_index([("user_id", 1), ("created_at", -1)])
     await db.order_messages.create_index([("order_id", 1), ("phase_key", 1)], unique=True)
+    await db.tenants.create_index("slug", unique=True)
+    await db.stripe_events.create_index("event_id", unique=True)
+    default_tenant = await ensure_default_tenant()
+    current_tenant.set(default_tenant["id"])
     await get_brand_doc()
     await seed_data()
+    current_tenant.set(None)
     try:
         await run_in_threadpool(_init_storage)
     except Exception as e:

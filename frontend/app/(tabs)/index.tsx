@@ -100,6 +100,17 @@ export default function Home() {
           </Pressable>
         )}
 
+        {brand.gallery?.length > 0 && (
+          <View style={{ marginBottom: spacing.lg }}>
+            <Text style={styles.orderEyebrow}>I nostri lavori</Text>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: spacing.sm, marginTop: spacing.sm }}>
+              {brand.gallery.map((g) => (
+                <Image key={g} source={{ uri: assetUrl(g) }} style={{ width: 160, height: 120, backgroundColor: colors.surfaceTertiary }} contentFit="cover" />
+              ))}
+            </ScrollView>
+          </View>
+        )}
+
         {openCount > 0 && (
           <Pressable
             testID="open-requests-card"

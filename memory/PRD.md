@@ -67,3 +67,21 @@ App mobile per **Brianza Serramenti** (Lombardia, Italia), azienda che vende fin
 
 ## Test
 Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
+
+## Multi-tenant white-label (SaaS) — iterazione 6
+- `tenants` collection; `tenant_id` su tutti i documenti (ScopedDB + ContextVar `current_tenant`); header `X-Tenant: <slug>` per endpoint pubblici; email univoca per tenant
+- Ruoli: `superadmin` (senza tenant, `/superadmin`), `admin` (taller), `client`
+- Stato tenant: `pending` (registrato, non ha attivato) / `active` / `blocked` (pagamento fallito/annullato o `manual_block` del super admin). Tenant non attivo → 402 `tenant_blocked` → app mostra `/blocked` (admin: pulsante paga → `/billing`)
+- Registrazione azienda: `POST /api/auth/register-business` → tenant + admin + brand default → `/billing` (14 giorni gratis)
+- Stripe: `POST /billing/checkout {interval: month|year}` (price_data inline, trial 14gg), `GET /billing/confirm?session_id`, `POST /billing/portal`, `GET /billing/status`, webhook `POST /api/stripe/webhook` (invoice.paid → active, payment_failed → past_due/blocked, subscription.deleted → blocked). Chiave test Emergent (proxy) supporta SOLO Checkout create → conferma della sola ultima sessione; con chiave live: verifica server-side, webhook (impostare STRIPE_WEBHOOK_SECRET), portale, aggiornamento prezzo abbonamento
+- Tariffe: `platform_settings` default (500 €/mese, 5000 €/anno) + per tenant `monthly_cents/yearly_cents`; PATCH aggiorna il prezzo Stripe dal prossimo rinnovo (chiave live)
+- QR: `GET /api/t/{slug}/qr.png` → link `PUBLIC_APP_URL/?tenant=slug`; app legge `?tenant=` (web) / deep link (native) e salva lo slug; `/my-qr` per il taller, modal QR nel super admin
+- Profilo taller: brand + `whatsapp`, `gallery` (upload kind gallery), offerte da tab "Offerte" in /admin (upload kind promo)
+- Credenziali: vedi /app/memory/test_credentials.md (superadmin@serramenti.app / SuperAdmin2026!)
+
+## Iterazione 7 — SerraPoint (rinomina) + Superadmin + Billing toggle
+- App rinominata **SerraPoint** (app.json name/scheme `serrapoint`, welcome/register-business/superadmin, brand default). I singoli tenant restano a marchio proprio (es. Brianza Serramenti).
+- Superadmin: 4 statistiche (aziende/attive/in attesa/clienti finali), ricerca (nome/codice/email), filtri per stato, card con logo e colore del brand, WhatsApp/social, piano scelto, rinnovo/prova, azione "Apri app", switch "Esente da pagamento" nel foglio tariffa.
+- Backend `GET /api/platform/tenants` restituisce anche logo_url, primary_color, whatsapp, instagram_handle, facebook_handle.
+- Billing: toggle Mensile/Annuale + card piano (500 €/mese · 5.000 €/anno, "Risparmi 1.000 €") prima del checkout Stripe. Formattazione euro in `src/utils/money.ts` (indipendente da ICU).
+- Test: iteration_7 → backend 7/7 nuovi + 30/30 regressione iter6; frontend OK. Stripe limitato al checkout create (proxy test), push placeholder, Meta non collegata (attesi).

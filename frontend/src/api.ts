@@ -41,6 +41,28 @@ export const tokens = {
 
 const BASE = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/$/, "");
 
+// ---- Tenant (azienda) corrente: selezionata da QR / link / codice, persistita localmente ----
+const TENANT_KEY = "brz_tenant_slug";
+let tenantSlug: string | null = null;
+export const tenant = {
+  get: () => tenantSlug,
+  load: async () => {
+    tenantSlug = Platform.OS === "web" ? await webStore.get(TENANT_KEY) : await SecureStore.getItemAsync(TENANT_KEY);
+    return tenantSlug;
+  },
+  set: async (slug: string | null) => {
+    tenantSlug = slug ? slug.toLowerCase().trim() : null;
+    if (Platform.OS === "web") return tenantSlug ? webStore.set(TENANT_KEY, tenantSlug) : webStore.del(TENANT_KEY);
+    return tenantSlug ? SecureStore.setItemAsync(TENANT_KEY, tenantSlug) : SecureStore.deleteItemAsync(TENANT_KEY);
+  },
+};
+
+/** Chiamato quando il backend risponde 402 tenant_blocked (abbonamento non attivo). */
+let onTenantBlocked: (() => void) | null = null;
+export function setTenantBlockedHandler(fn: (() => void) | null) {
+  onTenantBlocked = fn;
+}
+
 export async function apiFetch(path: string, init: RequestInit = {}, retry = true): Promise<any> {
   const access = await tokens.getAccess();
   const headers: Record<string, string> = {
@@ -48,8 +70,14 @@ export async function apiFetch(path: string, init: RequestInit = {}, retry = tru
     ...((init.headers as Record<string, string>) || {}),
   };
   if (access) headers["Authorization"] = `Bearer ${access}`;
+  if (tenantSlug) headers["X-Tenant"] = tenantSlug;
 
   const res = await fetch(`${BASE}/api${path}`, { ...init, headers });
+
+  if (res.status === 402) {
+    onTenantBlocked?.();
+    throw new Error("Abbonamento non attivo");
+  }
 
   if (res.status === 401 && retry) {
     const refresh = await tokens.getRefresh();
@@ -134,4 +162,16 @@ export const api = {
   socialTest: () => apiFetch("/social/test", { method: "POST" }),
 
   registerPush: (b: any) => apiFetch("/register-push", { method: "POST", body: JSON.stringify(b) }),
+
+  tenantLookup: (slug: string) => apiFetch(`/t/${encodeURIComponent(slug)}`),
+  registerBusiness: (b: any) => apiFetch("/auth/register-business", { method: "POST", body: JSON.stringify(b) }),
+  myTenant: () => apiFetch("/tenants/me"),
+  billingCheckout: (interval: "month" | "year") => apiFetch("/billing/checkout", { method: "POST", body: JSON.stringify({ interval }) }),
+  billingConfirm: (sessionId: string) => apiFetch(`/billing/confirm?session_id=${encodeURIComponent(sessionId)}`),
+  billingPortal: () => apiFetch("/billing/portal", { method: "POST" }),
+  billingStatus: () => apiFetch("/billing/status"),
+  platformTenants: () => apiFetch("/platform/tenants"),
+  platformPatchTenant: (id: string, b: any) => apiFetch(`/platform/tenants/${id}`, { method: "PATCH", body: JSON.stringify(b) }),
+  platformSettings: () => apiFetch("/platform/settings"),
+  platformUpdateSettings: (b: any) => apiFetch("/platform/settings", { method: "PUT", body: JSON.stringify(b) }),
 };

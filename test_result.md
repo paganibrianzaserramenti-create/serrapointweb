@@ -131,3 +131,9 @@ frontend:
 - Custom order phases: GET /api/brand.order_phases (9), PUT /api/brand {order_phases} (title/body/day editable; validation: all 9 keys, first day 0), order_view uses brand phases.
 - Maintenance reminders: product_types[].maintenance_interval_months (default 6), GET /api/products → next_maintenance, maintenance_due; GET /api/notifications generates kind="maintenance" messages when due within 7 days; PUT /api/orders/{id} status=completato sets installed_at on invoice products.
 - Frontend: admin-brand sections "Fasi del tracciamento ordine" (brand-phase-*), intervallo manutenzione chips (brand-type-interval-*); products show "Prossima manutenzione"; notifications maintenance → care-guides.
+
+## Iteration 6 (main agent) — Multi-tenant, Stripe, QR, super admin
+- Tenant scoping via ContextVar + ScopedDB (tenant_id auto su query/insert). Header X-Tenant (slug) per endpoint pubblici (/brand, /auth/login, /auth/register). Utente → tenant_id; superadmin senza tenant.
+- 402 tenant_blocked su qualsiasi endpoint (tranne /auth/me, /auth/refresh, /billing/*, /tenants/me, /register-push) se tenant non attivo (pending/blocked). Blocco manuale super admin prevale.
+- Endpoints: POST /auth/register-business, GET /t/{slug}, GET /t/{slug}/qr.png, GET /tenants/me, POST /billing/checkout {interval}, GET /billing/confirm?session_id, POST /billing/portal, GET /billing/status, POST /api/stripe/webhook, GET /platform/tenants, PATCH /platform/tenants/{id}, GET/PUT /platform/settings.
+- Frontend: (auth)/welcome (codice azienda / registra azienda), (auth)/register-business, blocked, billing, billing-return, superadmin, my-qr; admin tab Offerte; brand gallery+whatsapp.
