@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, TextInput, Pressable, KeyboardAvoidingView, Pla
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
-import { api, tenant } from "@/src/api";
+import { api, tenant, telemetry } from "@/src/api";
 import { useBrand } from "@/src/brand";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
@@ -24,6 +24,8 @@ export default function Welcome() {
     try {
       const t = await api.tenantLookup(slug);
       await tenant.set(t.slug);
+      telemetry.hit(t.slug, "install");
+      telemetry.hit(t.slug, "open");
       await refresh();
       router.replace("/(auth)/login");
       if (Platform.OS === "web" && typeof window !== "undefined") window.location.replace(`/?tenant=${t.slug}`);

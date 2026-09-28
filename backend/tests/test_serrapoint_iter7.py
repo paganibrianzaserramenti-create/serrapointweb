@@ -151,8 +151,13 @@ class TestBillingCheckoutInterval:
                          json={"interval": "month"})
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j["url"].startswith("https://checkout.stripe.com")
-        assert j["session_id"].startswith("cs_test_")
+        # Iter-8+: Stripe mock mode → URL points to /mock-checkout and session_id is mock_cs_
+        if j.get("mock"):
+            assert "/mock-checkout?session_id=" in j["url"]
+            assert j["session_id"].startswith("mock_cs_")
+        else:
+            assert j["url"].startswith("https://checkout.stripe.com")
+            assert j["session_id"].startswith("cs_test_")
 
         me = session.get(f"{API}/tenants/me",
                          headers={"Authorization": f"Bearer {pending_tenant['token']}"})
@@ -165,8 +170,12 @@ class TestBillingCheckoutInterval:
                          json={"interval": "year"})
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j["url"].startswith("https://checkout.stripe.com")
-        assert j["session_id"].startswith("cs_test_")
+        if j.get("mock"):
+            assert "/mock-checkout?session_id=" in j["url"]
+            assert j["session_id"].startswith("mock_cs_")
+        else:
+            assert j["url"].startswith("https://checkout.stripe.com")
+            assert j["session_id"].startswith("cs_test_")
 
         me = session.get(f"{API}/tenants/me",
                          headers={"Authorization": f"Bearer {pending_tenant['token']}"})

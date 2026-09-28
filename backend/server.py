@@ -233,19 +233,35 @@ async def get_settings() -> dict:
     return s
 
 
+def tenant_admin_status(t: dict) -> str:
+    """Stato impostato dal super admin: paused | active (esente) | trial | auto (segue Stripe)."""
+    if t.get("manual_block"):
+        return "paused"
+    if t.get("billing_exempt"):
+        return "active"
+    if t.get("billing_status") == "trialing" and (t.get("stripe_subscription_id") or "").startswith("admin_trial"):
+        return "trial"
+    return "auto"
+
+
 async def tenant_public(t: dict) -> dict:
     s = await get_settings()
+    monthly = t.get("monthly_cents") or s["default_monthly_cents"]
+    yearly = t.get("yearly_cents") or s["default_yearly_cents"]
     return {
         "id": t["id"],
         "slug": t["slug"],
         "name": t["name"],
         "status": tenant_effective_status(t),
+        "admin_status": tenant_admin_status(t),
         "manual_block": bool(t.get("manual_block")),
         "billing_status": t.get("billing_status"),
         "billing_exempt": bool(t.get("billing_exempt")),
         "billing_interval": t.get("billing_interval"),
-        "monthly_cents": t.get("monthly_cents") or s["default_monthly_cents"],
-        "yearly_cents": t.get("yearly_cents") or s["default_yearly_cents"],
+        "monthly_cents": monthly,
+        "yearly_cents": yearly,
+        "custom_monthly_fee": monthly / 100,
+        "custom_yearly_fee": yearly / 100,
         "custom_price": bool(t.get("monthly_cents") or t.get("yearly_cents")),
         "trial_end": t.get("trial_end"),
         "current_period_end": t.get("current_period_end"),
@@ -280,6 +296,10 @@ async def get_current_user(request: Request, creds: Optional[HTTPAuthorizationCr
     if not u:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
     current_tenant.set(u.get("tenant_id"))
+    # Telemetria: ultimo accesso (aggiornato al massimo una volta l'ora)
+    last = u.get("last_seen_at") or ""
+    if last < (now_utc() - timedelta(hours=1)).isoformat():
+        await raw_db.users.update_one({"id": u["id"]}, {"$set": {"last_seen_at": now_utc().isoformat()}})
     if u["role"] != "superadmin":
         t = await db.tenants.find_one({"id": u.get("tenant_id")}, {"_id": 0})
         if not t:
@@ -611,7 +631,15 @@ class TenantPatchIn(BaseModel):
     name: Optional[str] = None
     monthly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
     yearly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
+    custom_monthly_fee: Optional[float] = Field(default=None, ge=0, le=100_000, description="EUR / mese (alias di monthly_cents)")
+    custom_yearly_fee: Optional[float] = Field(default=None, ge=0, le=1_000_000, description="EUR / anno (alias di yearly_cents)")
     billing_exempt: Optional[bool] = None
+    admin_status: Optional[Literal["auto", "active", "trial", "paused"]] = None
+
+
+class TenantHitIn(BaseModel):
+    kind: Literal["qr_open", "install", "open"] = "open"
+    device_id: Optional[str] = Field(default=None, max_length=80)
 
 
 class SettingsIn(BaseModel):
@@ -688,6 +716,41 @@ async def tenant_qr(slug: str):
     img.save(buf, format="PNG")
     return Response(content=buf.getvalue(), media_type="image/png",
                     headers={"Content-Disposition": f'inline; filename="qr-{t["slug"]}.png"', "Cache-Control": "public, max-age=3600"})
+
+
+@api.post("/t/{slug}/hit", status_code=201)
+async def tenant_hit(slug: str, payload: TenantHitIn):
+    """Telemetria anonima: apertura da QR/link, installazione (primo avvio per dispositivo), apertura app."""
+    t = await db.tenants.find_one({"slug": slug.lower().strip()}, {"_id": 0, "id": 1})
+    if not t:
+        raise HTTPException(404, "Azienda non trovata")
+    now = now_utc().isoformat()
+    if payload.kind == "install":
+        if not payload.device_id:
+            raise HTTPException(400, "device_id richiesto")
+        r = await raw_db.tenant_devices.update_one(
+            {"tenant_id": t["id"], "device_id": payload.device_id},
+            {"$setOnInsert": {"tenant_id": t["id"], "device_id": payload.device_id, "installed_at": now}, "$set": {"last_open_at": now}},
+            upsert=True)
+        if r.upserted_id is None:
+            return {"ok": True, "new": False}
+    await raw_db.tenant_events.insert_one({"tenant_id": t["id"], "kind": payload.kind, "device_id": payload.device_id, "at": now})
+    return {"ok": True, "new": True}
+
+
+async def tenant_telemetry(tid: str) -> dict:
+    since30 = (now_utc() - timedelta(days=30)).isoformat()
+    interactions = 0
+    for coll in ("service_requests", "invoices", "referrals", "orders", "products"):
+        interactions += await raw_db[coll].count_documents({"tenant_id": tid})
+    return {
+        "qr_opens": await raw_db.tenant_events.count_documents({"tenant_id": tid, "kind": "qr_open"}),
+        "installs": await raw_db.tenant_devices.count_documents({"tenant_id": tid}),
+        "opens_30d": await raw_db.tenant_events.count_documents({"tenant_id": tid, "kind": {"$in": ["open", "qr_open", "install"]}, "at": {"$gte": since30}}),
+        "clients": await raw_db.users.count_documents({"tenant_id": tid, "role": "client"}),
+        "active_clients_30d": await raw_db.users.count_documents({"tenant_id": tid, "role": "client", "last_seen_at": {"$gte": since30}}),
+        "interactions": interactions,
+    }
 
 
 @api.get("/tenants/me")
@@ -979,11 +1042,19 @@ async def platform_stats(_=Depends(require_superadmin)):
         elif v["status"] == "pending":
             pending += 1
     this_month = months[-1]
+    since30 = (now - timedelta(days=30)).isoformat()
+    telemetry = {
+        "qr_opens": await raw_db.tenant_events.count_documents({"kind": "qr_open"}),
+        "installs": await raw_db.tenant_devices.count_documents({}),
+        "active_clients_30d": await raw_db.users.count_documents({"role": "client", "last_seen_at": {"$gte": since30}}),
+        "interactions": sum([await raw_db[c].count_documents({}) for c in ("service_requests", "invoices", "referrals", "orders", "products")]),
+    }
     return {
         "mrr_cents": mrr, "arr_cents": mrr * 12, "trial_mrr_cents": trial_mrr,
         "paying": paying, "trialing": trialing, "exempt": exempt, "blocked": blocked, "pending": pending,
         "plans": plans, "total_tenants": len(tenants), "total_clients": len(users),
         "signups_this_month": signups[this_month], "clients_this_month": clients[this_month],
+        "telemetry": telemetry,
         "months": [{"month": k, "label": MONTH_LABELS[int(k[5:]) - 1], "tenants": signups[k], "clients": clients[k]} for k in months],
     }
 
@@ -1008,6 +1079,7 @@ async def platform_tenants(_=Depends(require_superadmin)):
         soc = b.get("social") or {}
         v["instagram_handle"] = soc.get("instagram_handle", "")
         v["facebook_handle"] = soc.get("facebook_handle", "")
+        v["telemetry"] = await tenant_telemetry(t["id"])
         out.append(v)
     return out
 
@@ -1017,11 +1089,30 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
     t = await db.tenants.find_one({"id": tenant_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Azienda non trovata")
-    upd = {k: v for k, v in payload.dict().items() if v is not None}
+    upd = {k: v for k, v in payload.dict().items() if v is not None and k not in ("custom_monthly_fee", "custom_yearly_fee", "admin_status")}
+    if payload.custom_monthly_fee is not None:
+        upd["monthly_cents"] = int(round(payload.custom_monthly_fee * 100))
+    if payload.custom_yearly_fee is not None:
+        upd["yearly_cents"] = int(round(payload.custom_yearly_fee * 100))
     if "monthly_cents" in upd and upd["monthly_cents"] == 0:
         upd["monthly_cents"] = None
     if "yearly_cents" in upd and upd["yearly_cents"] == 0:
         upd["yearly_cents"] = None
+    if payload.admin_status:
+        # Stato impostato dal proprietario della piattaforma: prevale/integra lo stato Stripe
+        if payload.admin_status == "paused":
+            upd.update({"manual_block": True})
+        elif payload.admin_status == "active":
+            upd.update({"manual_block": False, "billing_exempt": True})
+        elif payload.admin_status == "trial":
+            end = now_utc() + timedelta(days=TRIAL_DAYS)
+            upd.update({"manual_block": False, "billing_exempt": False, "billing_status": "trialing",
+                        "stripe_subscription_id": f"admin_trial_{make_id()[:8]}", "trial_end": end.isoformat(),
+                        "current_period_end": end.isoformat()})
+        else:  # auto → segue Stripe
+            upd.update({"manual_block": False, "billing_exempt": False})
+            if (t.get("stripe_subscription_id") or "").startswith("admin_trial"):
+                upd.update({"billing_status": None, "stripe_subscription_id": None, "trial_end": None, "current_period_end": None})
     if upd:
         await db.tenants.update_one({"id": tenant_id}, {"$set": upd})
         t.update(upd)
@@ -1038,6 +1129,7 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
             logger.warning(f"Stripe price update failed: {e}")
     v = await tenant_public(t)
     v["clients"] = await raw_db.users.count_documents({"tenant_id": t["id"], "role": "client"})
+    v["telemetry"] = await tenant_telemetry(t["id"])
     return v
 
 

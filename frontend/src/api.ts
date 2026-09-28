@@ -57,6 +57,29 @@ export const tenant = {
   },
 };
 
+// ---- Telemetria anonima per il pannello generale: installazioni (per dispositivo) e aperture da QR ----
+const DEVICE_KEY = "brz_device_id";
+const store = { get: (k: string) => (Platform.OS === "web" ? webStore.get(k) : SecureStore.getItemAsync(k)), set: (k: string, v: string) => (Platform.OS === "web" ? webStore.set(k, v) : SecureStore.setItemAsync(k, v)) };
+export const telemetry = {
+  hit: async (slug: string, kind: "qr_open" | "install" | "open") => {
+    try {
+      let device_id = await store.get(DEVICE_KEY);
+      if (!device_id) {
+        device_id = `${Platform.OS}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+        await store.set(DEVICE_KEY, device_id);
+      }
+      if (kind === "install") {
+        const flag = `brz_installed_${slug}`;
+        if (await store.get(flag)) return;
+        await store.set(flag, "1");
+      }
+      await fetch(`${BASE}/api/t/${encodeURIComponent(slug)}/hit`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ kind, device_id }) });
+    } catch {
+      // telemetria best-effort: mai bloccare l'app
+    }
+  },
+};
+
 /** Chiamato quando il backend risponde 402 tenant_blocked (abbonamento non attivo). */
 let onTenantBlocked: (() => void) | null = null;
 export function setTenantBlockedHandler(fn: (() => void) | null) {

@@ -12,7 +12,7 @@ import { queryClient } from "@/src/query-client";
 import { AuthProvider, useAuth } from "@/src/auth";
 import { BrandProvider, DEFAULT_BRAND, loadBrand, type Brand } from "@/src/brand";
 import { registerForPush, setupPushPresentation, listenNotificationTaps, nudgeIfPushDenied } from "@/src/push";
-import { tenant } from "@/src/api";
+import { tenant, telemetry } from "@/src/api";
 import { colors } from "@/src/theme";
 
 LogBox.ignoreAllLogs(true);
@@ -91,6 +91,12 @@ export default function RootLayout() {
           const fromUrl = initial ? new URL(initial).searchParams.get("tenant") : null;
           if (fromUrl) await tenant.set(fromUrl);
           else await tenant.load();
+          const slug = tenant.get();
+          if (slug) {
+            if (fromUrl) telemetry.hit(slug, "qr_open");
+            telemetry.hit(slug, "install");
+            if (!fromUrl) telemetry.hit(slug, "open");
+          }
         } catch {
           await tenant.load();
         }

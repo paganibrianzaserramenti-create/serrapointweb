@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Alert, Linking, Modal, ActivityIndicator, RefreshControl, Switch } from "react-native";
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Alert, Linking, Modal, ActivityIndicator, RefreshControl } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { Image } from "expo-image";
@@ -74,16 +74,18 @@ export default function SuperAdmin() {
     setFeeTarget(null);
   };
 
-  const toggleBlock = (t: any) => {
-    const block = t.status !== "blocked" || !t.manual_block ? !t.manual_block : false;
-    Alert.alert(
-      t.manual_block ? "Riattivare l'accesso?" : "Bloccare l'accesso?",
-      t.manual_block ? `${t.name} e i suoi clienti potranno di nuovo usare l'app (se l'abbonamento è in regola).` : `${t.name} e i suoi clienti non potranno più usare l'app finché non lo riattivi.`,
-      [
-        { text: "Annulla", style: "cancel" },
-        { text: t.manual_block ? "Riattiva" : "Blocca", style: t.manual_block ? "default" : "destructive", onPress: () => patch.mutate({ id: t.id, body: { manual_block: block } }) },
-      ],
-    );
+  const setStatus = (t: any, k: "auto" | "active" | "trial" | "paused") => {
+    const labels: Record<string, [string, string]> = {
+      paused: ["Mettere in pausa?", `${t.name} e i suoi clienti non potranno usare l'app finché non la riattivi.`],
+      active: ["Attivare senza pagamento?", `${t.name} resterà attiva anche senza abbonamento Stripe (esente).`],
+      trial: ["Concedere 14 giorni di prova?", `${t.name} sarà attiva in prova per 14 giorni, poi dovrà abbonarsi.`],
+      auto: ["Tornare allo stato automatico?", `Lo stato di ${t.name} seguirà di nuovo l'abbonamento Stripe.`],
+    };
+    const [title, msg] = labels[k];
+    Alert.alert(title, msg, [
+      { text: "Annulla", style: "cancel" },
+      { text: "Conferma", style: k === "paused" ? "destructive" : "default", onPress: () => patch.mutate({ id: t.id, body: { admin_status: k } }) },
+    ]);
   };
 
   const list = useMemo(() => tenants.data || [], [tenants.data]);
@@ -150,6 +152,21 @@ export default function SuperAdmin() {
               { l: "Bloccate", v: stats.data.blocked },
             ].map((k) => (
               <View key={k.l} style={styles.miniKpi}>
+                <Text style={styles.statValue}>{k.v}</Text>
+                <Text style={styles.statLabel}>{k.l}</Text>
+              </View>
+            ))}
+          </View>
+
+          <Text style={styles.chartTitle}>Telemetria app (tutte le aziende)</Text>
+          <View style={styles.kpiRow}>
+            {[
+              { l: "Installazioni", v: stats.data.telemetry?.installs ?? 0 },
+              { l: "Scansioni QR", v: stats.data.telemetry?.qr_opens ?? 0 },
+              { l: "Clienti attivi 30g", v: stats.data.telemetry?.active_clients_30d ?? 0 },
+              { l: "Interazioni", v: stats.data.telemetry?.interactions ?? 0 },
+            ].map((k) => (
+              <View key={k.l} style={styles.miniKpi} testID={`report-tele-${k.l}`}>
                 <Text style={styles.statValue}>{k.v}</Text>
                 <Text style={styles.statLabel}>{k.l}</Text>
               </View>
@@ -246,11 +263,38 @@ export default function SuperAdmin() {
                   {t.trial_end && t.billing_status === "trialing" ? ` · prova fino al ${new Date(t.trial_end).toLocaleDateString("it-IT")}` : ""}
                   {t.current_period_end && t.billing_status === "active" ? ` · rinnovo ${new Date(t.current_period_end).toLocaleDateString("it-IT")}` : ""}
                 </Text>
+                {t.telemetry ? (
+                  <View style={styles.teleRow} testID={`tenant-telemetry-${t.slug}`}>
+                    {[
+                      { i: "smartphone", v: t.telemetry.installs, l: "installazioni" },
+                      { i: "maximize", v: t.telemetry.qr_opens, l: "scansioni QR" },
+                      { i: "users", v: t.telemetry.active_clients_30d, l: "clienti attivi 30g" },
+                      { i: "activity", v: t.telemetry.interactions, l: "interazioni" },
+                    ].map((k) => (
+                      <View key={k.l} style={styles.tele}>
+                        <Feather name={k.i as any} size={12} color={colors.muted} />
+                        <Text style={styles.teleVal}>{k.v}</Text>
+                        <Text style={styles.teleLabel}>{k.l}</Text>
+                      </View>
+                    ))}
+                  </View>
+                ) : null}
+                <View style={styles.segment} testID={`tenant-status-${t.slug}`}>
+                  {([
+                    { k: "auto", l: "Auto (Stripe)" },
+                    { k: "active", l: "Attivo" },
+                    { k: "trial", l: "Prova" },
+                    { k: "paused", l: "In pausa" },
+                  ] as const).map((s) => {
+                    const on = t.admin_status === s.k;
+                    return (
+                      <Pressable key={s.k} testID={`tenant-status-${s.k}-${t.slug}`} onPress={() => !on && setStatus(t, s.k)} style={[styles.segBtn, on && styles.segOn, on && s.k === "paused" && { backgroundColor: colors.error }]}>
+                        <Text style={[styles.segText, on && { color: colors.onBrand }]}>{s.l}</Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
                 <View style={styles.actions}>
-                  <Pressable testID={`tenant-toggle-${t.slug}`} onPress={() => toggleBlock(t)} style={[styles.actBtn, !t.manual_block && { borderColor: colors.error }]}>
-                    <Feather name={t.manual_block ? "unlock" : "lock"} size={14} color={t.manual_block ? colors.success : colors.error} />
-                    <Text style={[styles.actText, { color: t.manual_block ? colors.success : colors.error }]}>{t.manual_block ? "Attiva" : "Blocca"}</Text>
-                  </Pressable>
                   <Pressable testID={`tenant-fee-${t.slug}`} onPress={() => openFee(t)} style={styles.actBtn}>
                     <Feather name="tag" size={14} color={colors.onSurface} />
                     <Text style={styles.actText}>Tariffa</Text>
@@ -288,29 +332,23 @@ export default function SuperAdmin() {
         <Pressable style={styles.backdrop} onPress={() => setFeeTarget(null)} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.xl }]}>
           <Text style={styles.sheetTitle}>{feeTarget?.global ? "Tariffa generale" : `Tariffa per ${feeTarget?.name}`}</Text>
+          <Text style={styles.hint}>Tariffa negoziabile: scegli un importo rapido o inserisci quello concordato.</Text>
+          <View style={styles.presets}>
+            {[100, 200, 500, 1000].map((p) => {
+              const on = toCents(monthly || "0") === p * 100;
+              return (
+                <Pressable key={p} testID={`fee-preset-${p}`} onPress={() => { setMonthly(String(p)); setYearly(String(p * 10)); }} style={[styles.preset, on && styles.presetOn]}>
+                  <Text style={[styles.presetText, on && { color: colors.onBrand }]}>{p} €/mese</Text>
+                </Pressable>
+              );
+            })}
+          </View>
           <Text style={styles.label}>Mensile (€ / mese)</Text>
           <TextInput testID="fee-monthly" value={monthly} onChangeText={setMonthly} keyboardType="decimal-pad" style={styles.input} placeholder="500" placeholderTextColor={colors.muted} />
           <Text style={styles.label}>Annuale (€ / anno)</Text>
           <TextInput testID="fee-yearly" value={yearly} onChangeText={setYearly} keyboardType="decimal-pad" style={styles.input} placeholder="5000" placeholderTextColor={colors.muted} />
           {!feeTarget?.global && (
-            <>
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.switchTitle}>Esente da pagamento</Text>
-                  <Text style={styles.hint}>{"L'azienda resta attiva senza abbonamento Stripe (es. partner o uso interno)."}</Text>
-                </View>
-                <Switch
-                  testID="fee-exempt"
-                  value={!!feeTarget?.billing_exempt}
-                  onValueChange={(v) => {
-                    setFeeTarget({ ...feeTarget, billing_exempt: v });
-                    patch.mutate({ id: feeTarget.id, body: { billing_exempt: v } });
-                  }}
-                  trackColor={{ true: colors.brand, false: colors.border }}
-                />
-              </View>
-              <Text style={styles.hint}>{"Se l'azienda ha già un abbonamento Stripe, il nuovo importo si applica dal prossimo rinnovo."}</Text>
-            </>
+            <Text style={styles.hint}>{"L'importo viene usato nel checkout Stripe dell'azienda. Se ha già un abbonamento, si applica dal prossimo rinnovo."}</Text>
           )}
           <BrandButton testID="fee-save" title="Salva tariffa" onPress={saveFee} style={{ marginTop: spacing.lg }} />
           {!feeTarget?.global && feeTarget?.custom_price && (
@@ -379,8 +417,18 @@ const styles = StyleSheet.create({
   chipText: { fontFamily: fonts.bodyMedium, fontSize: 12, color: colors.onSurface },
   logoBox: { width: 44, height: 44, alignItems: "center", justifyContent: "center", overflow: "hidden" },
   logoLetter: { fontFamily: fonts.display, fontSize: 22, color: colors.onBrand },
-  switchRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.lg },
-  switchTitle: { fontFamily: fonts.bodySemi, fontSize: 14, color: colors.onSurface },
+  presets: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
+  preset: { paddingHorizontal: spacing.md, minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+  presetOn: { backgroundColor: colors.brand, borderColor: colors.brand },
+  presetText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.onSurface },
+  teleRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
+  tele: { flex: 1, alignItems: "center", paddingVertical: spacing.sm, backgroundColor: colors.surface, gap: 2 },
+  teleVal: { fontFamily: fonts.display, fontSize: 18, color: colors.onSurface },
+  teleLabel: { fontFamily: fonts.body, fontSize: 9, color: colors.muted, textAlign: "center" },
+  segment: { flexDirection: "row", marginTop: spacing.md, padding: 3, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border },
+  segBtn: { flex: 1, minHeight: 36, alignItems: "center", justifyContent: "center" },
+  segOn: { backgroundColor: colors.brand },
+  segText: { fontFamily: fonts.bodySemi, fontSize: 10, letterSpacing: 0.3, color: colors.onSurface, textAlign: "center" },
   feeCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginVertical: spacing.lg, padding: spacing.lg, backgroundColor: colors.brand },
   feeTitle: { fontFamily: fonts.bodySemi, fontSize: 14, color: colors.onBrand },
   feeSub: { fontFamily: fonts.body, fontSize: 12, color: colors.onBrand, opacity: 0.9, marginTop: 2 },

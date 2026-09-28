@@ -143,3 +143,11 @@ frontend:
 - POST /api/billing/simulate {event: paid|payment_failed|canceled} (tenant admin) and POST /api/platform/tenants/{id}/simulate (superadmin): non-live only. paid→active, payment_failed→past_due (blocked), canceled→canceled (blocked, sub removed).
 - GET /api/platform/stats: mrr_cents, arr_cents, trial_mrr_cents, paying, trialing, exempt, blocked, pending, plans{month,year}, months[12]{month,label,tenants,clients}, signups_this_month, clients_this_month. GET /api/platform/settings now includes stripe_mode. tenant_public includes stripe_mode.
 - Frontend: superadmin report toggle (super-report-toggle / super-report / report-mrr / report-chart), demo Stripe buttons per tenant (tenant-sim-<event>-<slug>); billing demo banner + sim controls (sim-paid/sim-failed/sim-canceled); mock-checkout screen (mock-pay / mock-decline / mock-cancel).
+
+## Iteration 9 (main agent) — Keyboard UX, dynamic pricing, admin_status, telemetry
+- register-business.tsx: KeyboardAvoidingView + TouchableWithoutFeedback(Keyboard.dismiss) + ScrollView flexGrow; fields rendered inline (no focus loss while typing).
+- PATCH /api/platform/tenants/{id}: new fields custom_monthly_fee / custom_yearly_fee (EUR → cents), admin_status: auto|active|trial|paused (paused→manual_block; active→billing_exempt; trial→billing_status trialing 14d with stripe_subscription_id admin_trial_*; auto→reset). tenant_public exposes admin_status, custom_monthly_fee, custom_yearly_fee.
+- POST /api/t/{slug}/hit {kind: qr_open|install|open, device_id} (public). tenant_devices (unique per tenant+device), tenant_events. users.last_seen_at updated hourly in get_current_user.
+- GET /api/platform/tenants[].telemetry {qr_opens, installs, opens_30d, clients, active_clients_30d, interactions}; GET /api/platform/stats.telemetry totals.
+- Frontend superadmin: fee presets (fee-preset-100/200/500/1000), status segmented control (tenant-status-<auto|active|trial|paused>-<slug>, Alert confirm), telemetry row (tenant-telemetry-<slug>), report telemetry KPIs. Removed old tenant-toggle / fee-exempt controls.
+- Frontend telemetry hits from _layout (qr_open when ?tenant= in URL, install once per device, open) and welcome code entry.

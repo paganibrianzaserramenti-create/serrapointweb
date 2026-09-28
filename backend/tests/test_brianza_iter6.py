@@ -103,6 +103,10 @@ def new_tenant(session, _register_business):
                      json={"interval": "year"})
     assert r.status_code == 200, r.text
     sid = r.json()["session_id"]
+    if sid.startswith("mock_cs_"):
+        c = session.post(f"{API}/billing/mock/complete", json={"session_id": sid, "outcome": "success"},
+                         headers={"Authorization": f"Bearer {t['token']}"})
+        assert c.status_code == 200, c.text
     r2 = session.get(f"{API}/billing/confirm", params={"session_id": sid},
                      headers={"Authorization": f"Bearer {t['token']}"})
     assert r2.status_code == 200, r2.text
@@ -178,8 +182,8 @@ class TestStripe:
                          json={"interval": "month"})
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j["url"].startswith("https://checkout.stripe.com")
-        assert j["session_id"].startswith("cs_test_")
+        assert "/mock-checkout?session_id=" in j["url"] or j["url"].startswith("https://checkout.stripe.com")
+        assert j["session_id"].startswith(("mock_cs_", "cs_test_"))
         pending_tenant["_month_session"] = j["session_id"]
 
     def test_checkout_year(self, session, pending_tenant):
@@ -188,8 +192,8 @@ class TestStripe:
                          json={"interval": "year"})
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j["url"].startswith("https://checkout.stripe.com")
-        assert j["session_id"].startswith("cs_test_")
+        assert "/mock-checkout?session_id=" in j["url"] or j["url"].startswith("https://checkout.stripe.com")
+        assert j["session_id"].startswith(("mock_cs_", "cs_test_"))
         pending_tenant["_year_session"] = j["session_id"]
 
     def test_confirm_wrong_session_403(self, session, pending_tenant):
@@ -201,6 +205,10 @@ class TestStripe:
     def test_confirm_last_session_activates(self, session, pending_tenant):
         last = pending_tenant.get("_year_session")
         assert last, "year checkout must have been created first"
+        if last.startswith("mock_cs_"):  # modalità demo: la "carta" viene accettata sulla pagina simulata
+            c = session.post(f"{API}/billing/mock/complete", json={"session_id": last, "outcome": "success"},
+                             headers={"Authorization": f"Bearer {pending_tenant['token']}"})
+            assert c.status_code == 200, c.text
         r = session.get(f"{API}/billing/confirm",
                         params={"session_id": last},
                         headers={"Authorization": f"Bearer {pending_tenant['token']}"})

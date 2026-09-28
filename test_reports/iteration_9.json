@@ -1,0 +1,45 @@
+{
+  "summary": "SerraPoint iter 8+9 tested end-to-end (backend + web preview UI). New backend test file /app/backend/tests/test_serrapoint_iter9.py → 16/16 pass (superadmin simulate + RBAC 403, /platform/stats extended shape, /platform/settings stripe_mode='mock', dynamic pricing via custom_monthly_fee/custom_yearly_fee aliases → reflected in /billing/checkout amount_cents, admin_status segmented control auto/active/trial/paused, telemetry POST /api/t/{slug}/hit install+qr_open, 404/400 errors). Regression: iter8 (15/15) and iter7 (7/7) pass in serial mode; iter7 checkout assertions updated to accept /mock-checkout URL and mock_cs_ session_id (task-instructed). iter6 stripe/orders tests (8 failures) are pre-existing regressions from Stripe→MOCK-mode transition in iter8, NOT caused by iter9. Frontend (390×844): register-business focus retention verified (typed full 'SerraFocus' char-by-char, activeElement stays biz-company_name); register → /billing (demo banner visible) → mock-checkout ('MODALITÀ DEMO', mock-amount='5.000 € / anno', mock-trial='14 giorni gratis…') → mock-decline shows mock-error and stays → mock-pay → /billing-return ('Abbonamento attivo!'). Superadmin: super-report-toggle opens report with report-mrr, report-trial (3.466,64 € — 9 aziende in prova), telemetry KPIs, report-chart; per-tenant tenant-telemetry-<slug> row + tenant-status segmented control (Auto/Attivo/Prova/In pausa) with Alert confirm on paused → card shows 'BLOCCATO (MANUALE)'; auto restores 'ATTIVO'. Fee sheet: fee-preset-100/200/500/1000 all present; fee-preset-200 fills fee-monthly=200 fee-yearly=2000, fee-save persists as 'Tariffa: 200 €/mese · 2.000 €/anno (personalizzata)', fee-reset restores. Demo Stripe row buttons (Pagato/Fallito/Disdetta) visible for non-exempt tenants. No React Native red screens; no deprecated Expo packages (expo-av / expo-barcode-scanner / expo-background-fetch) detected in files under test. Stripe is intentionally MOCKED via STRIPE_API_KEY=mock — this is expected, not a bug.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "test_brianza_iter6.py::TestStripe / TestSuperAdmin / TestBrandAndPromotions (8 tests)", "issue": "Pre-existing legacy regressions from Stripe → MOCK-mode transition (iter 8). Iter-6 tests call POST /billing/checkout expecting Stripe test-proxy behaviour and then GET /billing/confirm to auto-activate the tenant; in mock mode, activation now requires POST /billing/mock/complete. NOT an iter-9 regression. If desired, update iter6 tests the same way iter7 was updated: after checkout call /billing/mock/complete {outcome:'success'} before /billing/confirm."},
+      {"endpoint": "test_serrapoint_iter8.py — cross-file parallel race", "issue": "When iter8 runs in parallel (loadscope) with other suites that manipulate tenants, TestSimulate.test_paid_reactivates_year_period can see delta_days=29 because /platform/stats aggregation and simulate events shuffle state via the shared 'brianza'-preview backend. Iter8 passes green in serial (-n 0). Not an iter-9 regression."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [],
+    "react_native_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_serrapoint_iter9.py",
+    "/app/test_reports/pytest/iter9_results.xml"
+  ],
+  "action_items": [
+    "(Optional / low priority) Update legacy /app/backend/tests/test_brianza_iter6.py Stripe tests to the mock-mode flow (checkout → mock/complete success → confirm), mirroring what was done in test_serrapoint_iter7.py this iteration. 8 tests currently fail because they assume the Stripe test-proxy auto-activation path.",
+    "(Info) STRIPE_API_KEY=mock and STRIPE_WEBHOOK_SECRET empty in /app/backend/.env are intentional; when the customer connects a real Stripe account, replace with sk_live_… / whsec_… and restart backend — real /billing/checkout and webhook path already coded."
+  ],
+  "critical_code_review_comments": [
+    "server.py::/billing/checkout in mock mode returns {mock:true, test_mode:true, url:/mock-checkout?…, session_id:mock_cs_…, amount_cents, interval, trial_days} — trial_days is 0 once trial_used=true, so no second free trial after cancel. Verified.",
+    "server.py::/billing/mock/complete correctly rejects sessions that don't match tenant.last_checkout_session with 403, and only transitions billing_status→trialing on first success (else active). No cross-tenant leakage. Verified.",
+    "server.py::/platform/tenants/{id} PATCH admin_status ∈ {auto, active, trial, paused} correctly toggles manual_block / billing_exempt / billing_status='trialing' with an admin_trial_* subscription id, and 'auto' clears admin_trial to fall back to pending. Verified.",
+    "server.py::/platform/tenants/{id} PATCH accepts custom_monthly_fee / custom_yearly_fee (EUR aliases) and normalises them to *_cents; 0 resets to null → tenant_public reports default 50000/500000 and custom_price=false. Verified in checkout amount_cents.",
+    "server.py::/t/{slug}/hit performs upsert on (tenant_id, device_id) for kind='install' (returns new:true first time, new:false on repeat) and always records an event doc; unknown slug → 404, missing device_id on install → 400. Verified.",
+    "server.py::/platform/stats extended shape matches iter-9 spec (mrr_cents, arr_cents=mrr*12, trial_mrr_cents, paying/trialing/exempt/blocked/pending, plans{month,year}, total_tenants, total_clients, signups_this_month, clients_this_month, months (12 entries), telemetry{qr_opens, installs, active_clients_30d, interactions}). Verified.",
+    "register-business.tsx uses a stable inline JSX helper `field(k,…)` with keyed <View> and TextInput onChangeText updating a single state object — verified no focus loss between keystrokes (activeElement stays on biz-company_name across 10 chars).",
+    "superadmin.tsx exposes complete testID coverage for the new controls (super-report-toggle, super-report, report-mrr/report-trial/report-chart, tenant-status-<mode>-<slug>, fee-preset-100/200/500/1000, fee-monthly, fee-yearly, fee-save, fee-reset, tenant-sim-{paid|payment_failed|canceled}-<slug>, tenant-telemetry-<slug>) — matches iter-9 spec."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_serrapoint_iter9.py (new — 16 tests)",
+    "/app/backend/tests/test_serrapoint_iter7.py (updated: checkout assertion now accepts /mock-checkout + mock_cs_ session_id in addition to legacy stripe test-proxy URL)",
+    "/app/test_reports/iteration_9.json (this file)",
+    "/app/test_reports/pytest/iter9_results.xml"
+  ],
+  "success_rate": {"backend": "iter9 16/16 (100%), iter8 15/15 serial (100%), iter7 7/7 (100%). iter6: 8 stale Stripe tests fail (pre-existing mock-mode regression, not iter-9).", "frontend": "100% for iter-8+9 scope"},
+  "seed_data_creation": "iter9 tests create a fresh 'TEST_Iter9_<rand>' tenant per pytest run and leave it in paused state via admin_status cleanup. UI test also created 'TEST UI9 627400' via /auth/register-business, currently trialing. Older iter-8 tenants (TEST_Iter9_b2kaxd, TEST_Iter8_qadsk2) still visible in /platform/tenants — safe to leave (TEST_ prefix).",
+  "retest_needed": false,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Stripe is intentionally in MOCK mode (STRIPE_API_KEY=mock). Do NOT change it. For iter-6 legacy tests to become green in mock mode, migrate them the same way iter7 was migrated (call POST /billing/mock/complete {outcome:'success'} after /billing/checkout, before /billing/confirm) — this is optional cleanup, does not block iter-9. Superadmin credentials: superadmin@serramenti.app / SuperAdmin2026! — on web, enter tenant code 'brianza' on welcome screen first, then login. Brianza tenant is billing_exempt=true / status=active — do not alter. Use a freshly registered tenant (via /auth/register-business) for destructive actions."
+}

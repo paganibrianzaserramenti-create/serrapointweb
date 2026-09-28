@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, TextInput, Pressable, ScrollView, KeyboardAvoidingView, Platform } from "react-native";
+import { View, Text, StyleSheet, TextInput, Pressable, ScrollView, KeyboardAvoidingView, Platform, TouchableWithoutFeedback, Keyboard } from "react-native";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
@@ -34,18 +34,22 @@ export default function RegisterBusiness() {
     }
   };
 
-  const Field = ({ k, label, placeholder, secure, keyboardType }: any) => (
-    <View style={{ marginTop: spacing.lg }}>
+  const field = (k: keyof typeof f, label: string, placeholder: string, opts: { secure?: boolean; keyboardType?: any; autoComplete?: any } = {}) => (
+    <View style={{ marginTop: spacing.lg }} key={k}>
       <Text style={styles.label}>{label}</Text>
       <TextInput
         testID={`biz-${k}`}
-        value={(f as any)[k]}
-        onChangeText={(v) => setF({ ...f, [k]: v })}
+        value={f[k]}
+        onChangeText={(v) => setF((prev) => ({ ...prev, [k]: v }))}
         placeholder={placeholder}
         placeholderTextColor={colors.muted}
-        secureTextEntry={secure}
-        keyboardType={keyboardType}
+        secureTextEntry={opts.secure}
+        keyboardType={opts.keyboardType}
+        autoComplete={opts.autoComplete}
         autoCapitalize={k === "email" || k === "password" ? "none" : "words"}
+        autoCorrect={false}
+        returnKeyType={k === "password" ? "done" : "next"}
+        onSubmitEditing={k === "password" ? submit : undefined}
         style={styles.input}
       />
     </View>
@@ -53,26 +57,35 @@ export default function RegisterBusiness() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.surface }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
-        <Pressable testID="biz-back" onPress={() => router.back()} style={{ padding: spacing.sm }}>
-          <Feather name="chevron-left" size={26} color={colors.onSurface} />
-        </Pressable>
-      </View>
-      <ScrollView contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingBottom: 120 }} keyboardShouldPersistTaps="handled">
-        <Text style={styles.eyebrow}>SerraPoint · Per serramentisti</Text>
-        <Text style={styles.title}>Registra la tua azienda</Text>
-        <Text style={styles.sub}>Avrai un'app a tuo marchio per i tuoi clienti: assistenza, tracciamento ordini, offerte e promemoria. 14 giorni gratis, poi abbonamento mensile o annuale.</Text>
+      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+        <View style={{ flex: 1 }}>
+          <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
+            <Pressable testID="biz-back" onPress={() => router.back()} style={{ padding: spacing.sm }}>
+              <Feather name="chevron-left" size={26} color={colors.onSurface} />
+            </Pressable>
+          </View>
+          <ScrollView
+            contentContainerStyle={{ flexGrow: 1, paddingHorizontal: spacing.xl, paddingBottom: insets.bottom + 120 }}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            showsVerticalScrollIndicator={false}
+          >
+            <Text style={styles.eyebrow}>SerraPoint · Per serramentisti</Text>
+            <Text style={styles.title}>Registra la tua azienda</Text>
+            <Text style={styles.sub}>Avrai un'app a tuo marchio per i tuoi clienti: assistenza, tracciamento ordini, offerte e promemoria. 14 giorni gratis, poi abbonamento mensile o annuale.</Text>
 
-        <Field k="company_name" label="Nome azienda" placeholder="es. Rossi Serramenti" />
-        <Field k="name" label="Il tuo nome" placeholder="Nome e cognome" />
-        <Field k="email" label="Email (accesso amministratore)" placeholder="nome@azienda.it" keyboardType="email-address" />
-        <Field k="phone" label="Telefono" placeholder="+39 ..." keyboardType="phone-pad" />
-        <Field k="password" label="Password" placeholder="Minimo 8 caratteri" secure />
+            {field("company_name", "Nome azienda", "es. Rossi Serramenti", { autoComplete: "organization" })}
+            {field("name", "Il tuo nome", "Nome e cognome", { autoComplete: "name" })}
+            {field("email", "Email (accesso amministratore)", "nome@azienda.it", { keyboardType: "email-address", autoComplete: "email" })}
+            {field("phone", "Telefono", "+39 ...", { keyboardType: "phone-pad", autoComplete: "tel" })}
+            {field("password", "Password", "Minimo 8 caratteri", { secure: true, autoComplete: "new-password" })}
 
-        {err && <Text testID="biz-error" style={styles.error}>{err}</Text>}
-        <BrandButton testID="biz-submit" title="Crea la mia app" onPress={submit} loading={busy} style={{ marginTop: spacing.xl }} />
-        <Text style={styles.hint}>Dopo la registrazione potrai attivare la prova gratuita e personalizzare logo, colori e contatti.</Text>
-      </ScrollView>
+            {err && <Text testID="biz-error" style={styles.error}>{err}</Text>}
+            <BrandButton testID="biz-submit" title="Crea la mia app" onPress={submit} loading={busy} style={{ marginTop: spacing.xl }} />
+            <Text style={styles.hint}>Dopo la registrazione potrai attivare la prova gratuita e personalizzare logo, colori e contatti.</Text>
+          </ScrollView>
+        </View>
+      </TouchableWithoutFeedback>
     </KeyboardAvoidingView>
   );
 }

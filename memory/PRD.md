@@ -85,3 +85,13 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - Backend `GET /api/platform/tenants` restituisce anche logo_url, primary_color, whatsapp, instagram_handle, facebook_handle.
 - Billing: toggle Mensile/Annuale + card piano (500 €/mese · 5.000 €/anno, "Risparmi 1.000 €") prima del checkout Stripe. Formattazione euro in `src/utils/money.ts` (indipendente da ICU).
 - Test: iteration_7 → backend 7/7 nuovi + 30/30 regressione iter6; frontend OK. Stripe limitato al checkout create (proxy test), push placeholder, Meta non collegata (attesi).
+
+## Iterazione 8-9 — Stripe MOCK, Report, Prezzi dinamici, Stato azienda, Telemetria, Keyboard UX
+- **Stripe in modalità demo** (`backend/.env` → `STRIPE_API_KEY=mock`): pagina di pagamento simulata in-app (`/mock-checkout`, carta 4242, esito successo/rifiutata/annulla), eventi simulati (rinnovo pagato / pagamento fallito / disdetta) da Billing del taller e dal Superadmin. Per passare a Stripe reale: incollare `sk_live_…`/`sk_test_…` + `whsec_…` e riavviare (nessuna modifica al codice). Modalità: mock | emergent-test | live.
+- **Report Superadmin**: MRR/ARR, potenziale in prova, piani mensili/annuali, esenti/bloccate, iscrizioni aziende + clienti finali per mese (12 mesi), telemetria globale.
+- **Prezzi dinamici**: `custom_monthly_fee`/`custom_yearly_fee` (EUR) per azienda con preset 100/200/500/1000 €/mese; usati nel checkout.
+- **Stato azienda** (segmented): Auto (Stripe) | Attivo (esente) | Prova (14 gg concessi) | In pausa (blocco).
+- **Telemetria**: `POST /api/t/{slug}/hit` (qr_open / install per dispositivo / open), `users.last_seen_at`; per azienda: installazioni, scansioni QR, clienti attivi 30 gg, interazioni.
+- **Keyboard UX**: form Registra azienda con KeyboardAvoidingView + TouchableWithoutFeedback + ScrollView flexGrow, campi inline (niente perdita focus).
+- Test: iteration_9 → backend 16/16 nuovi, iter6 37/37 (aggiornati a mock), iter7 7/7; frontend OK.
+- GitHub: commit locale eseguito; push tramite pulsante Emergent "Save to GitHub" (nessuna credenziale GitHub nell'ambiente).
