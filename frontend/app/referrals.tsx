@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, FlatList, Share, ImageBackground } from "react-native";
+import { View, Text, StyleSheet, Pressable, TextInput, FlatList, Share, ImageBackground } from "react-native";
 import { LinearGradient } from "expo-linear-gradient";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";

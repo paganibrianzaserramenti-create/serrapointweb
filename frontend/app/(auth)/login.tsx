@@ -6,7 +6,7 @@ import { useAuth } from "@/src/auth";
 import { tenant } from "@/src/api";
 import { useBrand, assetUrl } from "@/src/brand";
 import { Image } from "expo-image";
-import { colors, fonts, spacing, radius } from "@/src/theme";
+import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
 
 export default function Login() {

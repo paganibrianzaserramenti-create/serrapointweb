@@ -479,6 +479,24 @@ class BrandUploadIn(BaseModel):
     mime_type: str = "image/jpeg"
 
 
+class EmailSettingsIn(BaseModel):
+    """Doppio sistema email per azienda: ricezione avvisi (inbound) e invio automatico ai clienti (outbound/SMTP)."""
+    inbound_email: Optional[EmailStr] = None          # dove il serramentista riceve referral, garanzie, ticket
+    inbound_enabled: Optional[bool] = None
+    outbound_email: Optional[EmailStr] = None         # mittente degli aggiornamenti automatici post-vendita
+    outbound_from_name: Optional[str] = Field(default=None, max_length=80)
+    outbound_enabled: Optional[bool] = None
+    smtp_host: Optional[str] = Field(default=None, max_length=120)
+    smtp_port: Optional[int] = Field(default=None, ge=1, le=65535)
+    smtp_user: Optional[str] = Field(default=None, max_length=120)
+    smtp_password: Optional[str] = Field(default=None, max_length=200)  # "" = rimuovi
+    smtp_tls: Optional[bool] = None
+
+
+class EmailTestIn(BaseModel):
+    to: Optional[EmailStr] = None
+
+
 class SocialConfigIn(BaseModel):
     instagram_handle: Optional[str] = None
     facebook_handle: Optional[str] = None
@@ -1192,6 +1210,12 @@ async def create_service_request(payload: ServiceRequestIn, u=Depends(get_curren
         "created_at": now_utc().isoformat(),
     }
     await db.service_requests.insert_one(doc)
+    brand = await get_brand_doc()
+    await notify_workshop(
+        brand, f"[{brand['company_name']}] Nuova richiesta di assistenza — {u.get('name', '')}",
+        f"Cliente: {u.get('name', '')} ({u.get('email', '')}, {u.get('phone', '')})\nProdotto: {payload.product_type}\nUrgenza: {payload.urgency}\n\n{payload.description}"
+        + (f"\n\nDiagnosi AI: {payload.ai_diagnosis}" if payload.ai_diagnosis else ""),
+        "service_request")
     resp = {k: v for k, v in doc.items() if k not in ("photo_base64", "_id")}
     resp["has_photo"] = bool(doc["photo_base64"])
     return resp
@@ -1288,6 +1312,11 @@ async def create_referral(payload: ReferralIn, u=Depends(get_current_user)):
         "created_at": now_utc().isoformat(),
     }
     await db.referrals.insert_one(doc)
+    brand = await get_brand_doc()
+    await notify_workshop(
+        brand, f"[{brand['company_name']}] Nuovo referral da {u.get('name', '')}",
+        f"{u.get('name', '')} ({u.get('email', '')}) ha segnalato un amico:\nNome: {payload.friend_name}\nTelefono: {payload.friend_phone}\nEmail: {payload.friend_email or '-'}\nNota: {payload.note or '-'}",
+        "referral")
     return {k: v for k, v in doc.items() if k != "_id"}
 
 
@@ -1683,7 +1712,124 @@ async def get_brand_doc() -> dict:
     b.setdefault("gallery", [])
     for t in b.get("product_types", []):
         t.setdefault("maintenance_interval_months", 6)
+    b["email_settings"] = {**EMAIL_DEFAULT, **(b.get("email_settings") or {})}
     return b
+
+
+# ------------------- Email (doppio sistema per azienda) -------------------
+EMAIL_DEFAULT = {
+    "inbound_email": "", "inbound_enabled": True,
+    "outbound_email": "", "outbound_from_name": "", "outbound_enabled": True,
+    "smtp_host": "", "smtp_port": 587, "smtp_user": "", "smtp_password": "", "smtp_tls": True,
+}
+EMAIL_SECRET_KEYS = ("smtp_password",)
+
+
+def email_settings_public(cfg: dict) -> dict:
+    out = {k: v for k, v in cfg.items() if k not in EMAIL_SECRET_KEYS}
+    out["smtp_password_set"] = bool(cfg.get("smtp_password"))
+    out["smtp_configured"] = bool(cfg.get("smtp_host") and cfg.get("outbound_email"))
+    return out
+
+
+def _smtp_send(cfg: dict, to: str, subject: str, body: str, from_name: str) -> None:
+    import smtplib
+    from email.message import EmailMessage
+    from email.utils import formataddr
+    msg = EmailMessage()
+    msg["From"] = formataddr((from_name or cfg["outbound_email"], cfg["outbound_email"]))
+    msg["To"] = to
+    msg["Subject"] = subject
+    msg.set_content(body)
+    port = int(cfg.get("smtp_port") or 587)
+    if port == 465:
+        server = smtplib.SMTP_SSL(cfg["smtp_host"], port, timeout=20)
+    else:
+        server = smtplib.SMTP(cfg["smtp_host"], port, timeout=20)
+        if cfg.get("smtp_tls", True):
+            server.starttls()
+    with server:
+        if cfg.get("smtp_user"):
+            server.login(cfg["smtp_user"], cfg.get("smtp_password") or "")
+        server.send_message(msg)
+
+
+async def send_tenant_email(brand: dict, to: str, subject: str, body: str, kind: str) -> bool:
+    """Invio best-effort con l'SMTP dell'azienda. Se non configurato, registra l'email in coda (email_log) e non blocca mai l'app."""
+    cfg = {**EMAIL_DEFAULT, **(brand.get("email_settings") or {})}
+    log = {"id": make_id(), "kind": kind, "to": to, "subject": subject, "body": body, "created_at": now_utc().isoformat(),
+           "tenant_id": current_tenant.get()}
+    if not to:
+        return False
+    if not (cfg.get("smtp_host") and cfg.get("outbound_email")):
+        log["status"] = "queued_no_smtp"
+        await raw_db.email_log.insert_one(log)
+        return False
+    try:
+        await run_in_threadpool(_smtp_send, cfg, to, subject, body, cfg.get("outbound_from_name") or brand.get("company_name", ""))
+        log["status"] = "sent"
+        await raw_db.email_log.insert_one(log)
+        return True
+    except Exception as e:  # noqa: BLE001 — l'email non deve mai far fallire l'operazione principale
+        logger.warning(f"Email {kind} → {to} non inviata: {e}")
+        log.update({"status": "failed", "error": str(e)[:300]})
+        await raw_db.email_log.insert_one(log)
+        return False
+
+
+async def notify_workshop(brand: dict, subject: str, body: str, kind: str) -> bool:
+    """Avviso al serramentista (inbound): referral, garanzie/ticket assistenza."""
+    cfg = {**EMAIL_DEFAULT, **(brand.get("email_settings") or {})}
+    if not cfg.get("inbound_enabled", True):
+        return False
+    to = cfg.get("inbound_email") or brand.get("email") or ""
+    return await send_tenant_email(brand, to, subject, body, kind)
+
+
+async def notify_customer(brand: dict, to: str, subject: str, body: str, kind: str) -> bool:
+    """Aggiornamento automatico post-vendita al cliente finale (outbound)."""
+    cfg = {**EMAIL_DEFAULT, **(brand.get("email_settings") or {})}
+    if not cfg.get("outbound_enabled", True):
+        return False
+    return await send_tenant_email(brand, to, subject, body, kind)
+
+
+@api.get("/brand/email")
+async def get_email_settings(_=Depends(require_admin)):
+    b = await get_brand_doc()
+    return email_settings_public(b["email_settings"])
+
+
+@api.put("/brand/email")
+async def update_email_settings(payload: EmailSettingsIn, _=Depends(require_admin)):
+    b = await get_brand_doc()
+    cfg = dict(b["email_settings"])
+    for k, v in payload.dict().items():
+        if v is not None:
+            cfg[k] = v
+    await db.brand.update_one({"id": "brand"}, {"$set": {"email_settings": cfg, "updated_at": now_utc().isoformat()}})
+    return email_settings_public(cfg)
+
+
+@api.post("/brand/email/test")
+async def test_email_settings(payload: EmailTestIn, u=Depends(require_admin)):
+    b = await get_brand_doc()
+    cfg = b["email_settings"]
+    to = payload.to or cfg.get("inbound_email") or u["email"]
+    if not (cfg.get("smtp_host") and cfg.get("outbound_email")):
+        raise HTTPException(400, "Configura prima server SMTP e email mittente")
+    try:
+        await run_in_threadpool(_smtp_send, cfg, to, f"[{b['company_name']}] Email di prova", "Configurazione email riuscita. Questo è un messaggio di prova inviato dall'app.",
+                                cfg.get("outbound_from_name") or b["company_name"])
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(400, f"Invio non riuscito: {str(e)[:200]}")
+    return {"ok": True, "to": to}
+
+
+@api.get("/brand/email/log")
+async def email_log(_=Depends(require_admin)):
+    cur = raw_db.email_log.find({"tenant_id": current_tenant.get()}, {"_id": 0, "body": 0}).sort("created_at", -1)
+    return await cur.to_list(50)
 
 
 def _init_storage() -> str:
@@ -1719,6 +1865,7 @@ async def brand_response(t: Optional[dict] = None) -> dict:
     b = await get_brand_doc()
     social = {**SOCIAL_DEFAULT, **(b.get("social") or {})}
     b["social"] = {"enabled": social["enabled"], "instagram_handle": social["instagram_handle"], "facebook_handle": social["facebook_handle"]}
+    b.pop("email_settings", None)  # credenziali SMTP: solo via /brand/email (admin)
     if t:
         b["tenant"] = {"slug": t["slug"], "name": t["name"], "status": tenant_effective_status(t)}
     return b
@@ -2127,9 +2274,14 @@ async def sync_order_messages(o: dict) -> None:
         await db.order_messages.insert_many(new_msgs)
         # Push solo per i messaggi "freschi" (fase raggiunta oggi), non per il backfill storico
         fresh = [m for m in new_msgs if m["created_at"] >= (now_utc() - timedelta(hours=24)).isoformat()]
+        if fresh:
+            client = await raw_db.users.find_one({"id": o["user_id"]}, {"_id": 0, "email": 1, "name": 1})
         for m in fresh:
             await send_push([o["user_id"]], {"title": m["title"], "message": m["body"].split("\n\n—")[0], "action_url": f"/order/{o['id']}"},
                             idempotency_key=f"{o['id']}-{m['phase_key']}")
+            if client and client.get("email"):
+                await notify_customer(brand, client["email"], f"[{brand['company_name']}] {m['title']} — {o['title']}",
+                                      f"Gentile {client.get('name', '')},\n\n{m['body']}", "order_update")
 
 
 def add_months(d: date, months: int) -> date:

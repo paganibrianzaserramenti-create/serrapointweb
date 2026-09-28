@@ -50,6 +50,111 @@ function Field({ label, value, onChange, placeholder, multiline, testID, keyboar
   );
 }
 
+type EmailSettings = {
+  inbound_email: string; inbound_enabled: boolean;
+  outbound_email: string; outbound_from_name: string; outbound_enabled: boolean;
+  smtp_host: string; smtp_port: number; smtp_user: string; smtp_tls: boolean;
+  smtp_password_set?: boolean; smtp_configured?: boolean;
+};
+
+/** Doppio sistema email: (a) ricezione avvisi per il serramentista, (b) invio automatico aggiornamenti ai clienti via SMTP. */
+function EmailSettingsSection() {
+  const qc = useQueryClient();
+  const { data, isLoading } = useQuery({ queryKey: ["emailSettings"], queryFn: api.getEmailSettings });
+  const [edits, setEdits] = useState<Partial<EmailSettings>>({});
+  const [password, setPassword] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const form: EmailSettings | null = data ? { ...data, ...edits } : null;
+  if (isLoading || !form) return <ActivityIndicator color={colors.brand} style={{ marginTop: spacing.lg }} />;
+  const set = (p: Partial<EmailSettings>) => setEdits((prev) => ({ ...prev, ...p }));
+
+  const save = async () => {
+    setSaving(true);
+    try {
+      const body: any = { ...form };
+      delete body.smtp_password_set;
+      delete body.smtp_configured;
+      if (!body.inbound_email) delete body.inbound_email;
+      if (!body.outbound_email) delete body.outbound_email;
+      if (password) body.smtp_password = password;
+      const r = await api.updateEmailSettings(body);
+      qc.setQueryData(["emailSettings"], r);
+      setEdits({});
+      setPassword("");
+      Alert.alert("Email salvate", "Le impostazioni email sono state aggiornate.");
+    } catch (e: any) {
+      Alert.alert("Salvataggio non riuscito", e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const test = async () => {
+    setTesting(true);
+    try {
+      const r = await api.testEmailSettings();
+      Alert.alert("Email di prova inviata", `Controlla la casella ${r.to}.`);
+    } catch (e: any) {
+      Alert.alert("Invio non riuscito", e.message);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <Section icon="mail" title="Email" subtitle="Due canali separati: dove ricevi gli avvisi e da dove partono gli aggiornamenti automatici ai clienti">
+      <Text style={styles.subHead}>A · Email di ricezione avvisi</Text>
+      <Text style={styles.help}>Qui arrivano referral, richieste di garanzia e ticket di assistenza aperti dai clienti.</Text>
+      <Field testID="email-inbound" label="Indirizzo di ricezione" value={form.inbound_email} onChange={(v: string) => set({ inbound_email: v.trim() })} placeholder="avvisi@tuaazienda.it" keyboardType="email-address" />
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>Ricevi avvisi via email</Text>
+        <Switch testID="email-inbound-enabled" value={form.inbound_enabled} onValueChange={(v) => set({ inbound_enabled: v })} trackColor={{ true: colors.brand, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+      </View>
+
+      <Text style={[styles.subHead, { marginTop: spacing.xl }]}>B · Email di invio automatico</Text>
+      <Text style={styles.help}>Mittente e server SMTP usati per gli aggiornamenti post-vendita ai clienti (fasi ordine, promemoria). Senza SMTP i messaggi restano in-app e push.</Text>
+      <Field testID="email-outbound" label="Indirizzo mittente" value={form.outbound_email} onChange={(v: string) => set({ outbound_email: v.trim() })} placeholder="noreply@tuaazienda.it" keyboardType="email-address" />
+      <Field testID="email-from-name" label="Nome mittente" value={form.outbound_from_name} onChange={(v: string) => set({ outbound_from_name: v })} placeholder="es. Rossi Serramenti" />
+      <Field testID="email-smtp-host" label="Server SMTP" value={form.smtp_host} onChange={(v: string) => set({ smtp_host: v.trim() })} placeholder="smtp.tuoprovider.it" />
+      <View style={{ flexDirection: "row", gap: spacing.md }}>
+        <View style={{ flex: 1 }}>
+          <Field testID="email-smtp-port" label="Porta" value={String(form.smtp_port || "")} onChange={(v: string) => set({ smtp_port: parseInt(v.replace(/\D/g, ""), 10) || 587 })} placeholder="587" keyboardType="number-pad" />
+        </View>
+        <View style={{ flex: 2 }}>
+          <Field testID="email-smtp-user" label="Utente SMTP" value={form.smtp_user} onChange={(v: string) => set({ smtp_user: v.trim() })} placeholder="utente o email" />
+        </View>
+      </View>
+      <View style={{ marginTop: spacing.md }}>
+        <Text style={styles.label}>Password SMTP{form.smtp_password_set ? " (salvata — lascia vuoto per non cambiarla)" : ""}</Text>
+        <TextInput testID="email-smtp-password" value={password} onChangeText={setPassword} placeholder={form.smtp_password_set ? "••••••••" : "password"} placeholderTextColor={colors.muted} autoCapitalize="none" secureTextEntry style={styles.input} />
+      </View>
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>Connessione sicura (STARTTLS / porta 465 SSL)</Text>
+        <Switch testID="email-smtp-tls" value={form.smtp_tls} onValueChange={(v) => set({ smtp_tls: v })} trackColor={{ true: colors.brand, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+      </View>
+      <View style={styles.switchRow}>
+        <Text style={styles.switchLabel}>Invia aggiornamenti automatici ai clienti</Text>
+        <Switch testID="email-outbound-enabled" value={form.outbound_enabled} onValueChange={(v) => set({ outbound_enabled: v })} trackColor={{ true: colors.brand, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+      </View>
+
+      <View style={styles.statusRow}>
+        <View style={[styles.statusDot, { backgroundColor: form.smtp_configured ? colors.success : colors.warning }]} />
+        <Text style={styles.statusText}>{form.smtp_configured ? "SMTP configurato: le email automatiche vengono inviate" : "SMTP non configurato: gli avvisi restano in-app e push"}</Text>
+      </View>
+      <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.md }}>
+        <Pressable testID="email-save" onPress={save} disabled={saving} style={[styles.smallBtn, { backgroundColor: colors.brand, borderColor: colors.brand }]}>
+          {saving ? <ActivityIndicator color={colors.onBrand} /> : <Text style={[styles.smallBtnText, { color: colors.onBrand }]}>Salva email</Text>}
+        </Pressable>
+        <Pressable testID="email-test" onPress={test} disabled={testing || !form.smtp_configured} style={[styles.smallBtn, !form.smtp_configured && { opacity: 0.5 }]}>
+          {testing ? <ActivityIndicator color={colors.onSurface} /> : <Text style={styles.smallBtnText}>Invia email di prova</Text>}
+        </Pressable>
+      </View>
+    </Section>
+  );
+}
+
+
 function ImageField({ label, url, kind, onUploaded, compact }: { label: string; url: string; kind: "logo" | "hero" | "gallery"; onUploaded: (b: Brand) => void; compact?: boolean }) {
   const [busy, setBusy] = useState(false);
   const pick = async () => {
@@ -208,12 +313,12 @@ export default function AdminBrand() {
         <Pressable testID="brand-back" onPress={() => router.back()} style={{ padding: spacing.sm }}>
           <Feather name="chevron-left" size={26} color={colors.onSurface} />
         </Pressable>
-        <Text style={styles.headerTitle}>Personalizza l'app</Text>
+        <Text style={styles.headerTitle}>{"Personalizza l'app"}</Text>
         <View style={{ width: 40 }} />
       </View>
 
       <ScrollView contentContainerStyle={{ padding: spacing.xl, paddingBottom: 140 }} keyboardShouldPersistTaps="handled">
-        <Text style={styles.intro}>Tutto ciò che modifichi qui viene applicato all'app di tutti i clienti, senza bisogno di una nuova pubblicazione.</Text>
+        <Text style={styles.intro}>{"Tutto ciò che modifichi qui viene applicato all'app di tutti i clienti, senza bisogno di una nuova pubblicazione."}</Text>
 
         <Section icon="award" title="Identità" subtitle="Nome, slogan, logo e immagine di copertina">
           <Field testID="brand-name" label="Nome azienda" value={form.company_name} onChange={(v: string) => set({ company_name: v })} placeholder="es. Rossi Serramenti" />
@@ -237,12 +342,12 @@ export default function AdminBrand() {
               <ImageField label="" url="" kind="gallery" onUploaded={(b) => { setBrand(b); set({ gallery: b.gallery }); }} compact />
             )}
           </View>
-          <Text style={styles.help}>Le foto rimosse spariranno dopo "Salva modifiche".</Text>
+          <Text style={styles.help}>{'Le foto rimosse spariranno dopo "Salva modifiche".'}</Text>
         </Section>
 
-        <Section icon="droplet" title="Colori" subtitle="Scegli un colore o inserisci il codice esadecimale">
+        <Section icon="droplet" title="Colori del marchio" subtitle="Colore principale e secondario: scegli dalla palette o inserisci il codice esadecimale">
           <ColorPicker testID="brand-primary" label="Colore principale (pulsanti, accenti)" value={form.primary_color} presets={PRIMARY_PRESETS} onChange={(v) => set({ primary_color: v })} />
-          <ColorPicker testID="brand-dark" label="Colore scuro (titoli, testo)" value={form.dark_color} presets={DARK_PRESETS} onChange={(v) => set({ dark_color: v })} />
+          <ColorPicker testID="brand-dark" label="Colore secondario (titoli, testo, sfondi scuri)" value={form.dark_color} presets={DARK_PRESETS} onChange={(v) => set({ dark_color: v })} />
           <View style={styles.preview}>
             <Text style={[styles.previewTitle, { color: previewDark }]}>{form.company_name || "Anteprima"}</Text>
             <Text style={{ fontFamily: fonts.body, fontSize: 12, color: mix(previewDark, "#FFFFFF", 0.4) }}>Così appariranno i tuoi colori</Text>
@@ -266,6 +371,8 @@ export default function AdminBrand() {
         <Section icon="message-square" title="Testi notifiche" subtitle="Firma aggiunta in fondo a ogni aggiornamento automatico ordine">
           <Field testID="brand-signature" label="Firma" value={form.notification_signature} onChange={(v: string) => set({ notification_signature: v })} placeholder="es. Il team di Rossi Serramenti" />
         </Section>
+
+        <EmailSettingsSection />
 
         <Section icon="instagram" title="Social (Offerte)" subtitle="Gli ultimi 10 post di Instagram e Facebook appaiono nella sezione Offerte">
           <View style={styles.statusRow}>
@@ -385,6 +492,7 @@ const styles = StyleSheet.create({
   sectionSub: { fontFamily: fonts.body, fontSize: 12, color: colors.muted, marginTop: 2 },
   label: { fontFamily: fonts.bodyMedium, fontSize: 11, color: colors.muted, letterSpacing: 1.5, textTransform: "uppercase", marginBottom: 2 },
   help: { fontFamily: fonts.body, fontSize: 12, lineHeight: 17, color: colors.muted, marginBottom: spacing.sm },
+  subHead: { fontFamily: fonts.bodySemi, fontSize: 13, color: colors.onSurface, marginTop: spacing.md, marginBottom: 4 },
   input: { borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: spacing.md, fontFamily: fonts.body, fontSize: 15, color: colors.onSurface },
   galleryRow: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   galleryItem: { width: 96, height: 96, overflow: "hidden", backgroundColor: colors.surfaceTertiary },

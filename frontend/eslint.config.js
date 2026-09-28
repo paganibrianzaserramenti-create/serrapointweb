@@ -7,4 +7,8 @@ module.exports = defineConfig([
   {
     ignores: ['dist/*'],
   },
+  {
+    // Testi in italiano: gli apostrofi nel JSX sono voluti e sicuri in React Native
+    rules: { 'react/no-unescaped-entities': 'off' },
+  },
 ]);

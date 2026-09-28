@@ -175,6 +175,9 @@ export const api = {
   deleteProduct: (id: string) => apiFetch(`/products/${id}`, { method: "DELETE" }),
 
   getBrand: () => apiFetch("/brand"),
+  getEmailSettings: () => apiFetch("/brand/email"),
+  updateEmailSettings: (b: any) => apiFetch("/brand/email", { method: "PUT", body: JSON.stringify(b) }),
+  testEmailSettings: (to?: string) => apiFetch("/brand/email/test", { method: "POST", body: JSON.stringify({ to: to || null }) }),
   updateBrand: (b: any) => apiFetch("/brand", { method: "PUT", body: JSON.stringify(b) }),
   uploadBrandImage: (b: any) => apiFetch("/brand/upload", { method: "POST", body: JSON.stringify(b) }),
 

@@ -22,7 +22,6 @@ setupPushPresentation();
 
 // Prewarm the icon font asset for expo go android
 try {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   Font.loadAsync({ Feather: require("@react-native-vector-icons/feather/fonts/Feather.ttf") });
 } catch {}
 
@@ -55,9 +54,10 @@ function Gate() {
   }, [user, loading, segments, router]);
 
   // Registra il dispositivo per le push a ogni apertura con utente loggato (i token possono ruotare)
+  const userId = user?.id;
   useEffect(() => {
-    if (user) registerForPush();
-  }, [user?.id]);
+    if (userId) registerForPush();
+  }, [userId]);
 
   useEffect(() => {
     const cleanup = listenNotificationTaps((url) => router.push(url as any));
