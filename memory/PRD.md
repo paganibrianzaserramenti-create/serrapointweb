@@ -95,3 +95,9 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - **Keyboard UX**: form Registra azienda con KeyboardAvoidingView + TouchableWithoutFeedback + ScrollView flexGrow, campi inline (niente perdita focus).
 - Test: iteration_9 → backend 16/16 nuovi, iter6 37/37 (aggiornati a mock), iter7 7/7; frontend OK.
 - GitHub: commit locale eseguito; push tramite pulsante Emergent "Save to GitHub" (nessuna credenziale GitHub nell'ambiente).
+
+## Iterazione 10 — Fase 2 finale: White-label + Doppio sistema email
+- Admin "Personalizza l'app": logo/hero/galleria, colore principale + secondario, contatti (WhatsApp), social Instagram/Facebook — verificati.
+- **Email per azienda** (`GET/PUT /api/brand/email`, `POST /api/brand/email/test`, `GET /api/brand/email/log`): (A) email di ricezione avvisi (referral, garanzie, ticket) → `notify_workshop`; (B) email mittente + SMTP (host/porta/utente/password/TLS) per aggiornamenti post-vendita ai clienti → `notify_customer` (fasi ordine). Password mai esposta (GET pubblico /brand la rimuove); invii best-effort registrati in `email_log` (sent / failed / queued_no_smtp).
+- Lint: regola `react/no-unescaped-entities` disattivata (testi italiani); import inutilizzati rimossi; `tsc --noEmit` pulito; bundle web 200.
+- Nessun test E2E visivo eseguito su richiesta dell'utente (solo compilazione + verifiche API curl).

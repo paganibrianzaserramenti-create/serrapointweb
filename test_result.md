@@ -151,3 +151,7 @@ frontend:
 - GET /api/platform/tenants[].telemetry {qr_opens, installs, opens_30d, clients, active_clients_30d, interactions}; GET /api/platform/stats.telemetry totals.
 - Frontend superadmin: fee presets (fee-preset-100/200/500/1000), status segmented control (tenant-status-<auto|active|trial|paused>-<slug>, Alert confirm), telemetry row (tenant-telemetry-<slug>), report telemetry KPIs. Removed old tenant-toggle / fee-exempt controls.
 - Frontend telemetry hits from _layout (qr_open when ?tenant= in URL, install once per device, open) and welcome code entry.
+
+## Iteration 10 (main agent, no E2E by user request) — Dual email system
+- Backend: GET/PUT /api/brand/email (admin), POST /api/brand/email/test, GET /api/brand/email/log. Hooks: service request + referral → inbound email; order phase messages → outbound to client. Verified via curl: save, masked password, public /brand has no smtp.
+- Frontend: admin-brand.tsx EmailSettingsSection (testIDs email-inbound, email-outbound, email-smtp-*, email-save, email-test).
