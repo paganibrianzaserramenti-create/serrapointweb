@@ -44,7 +44,7 @@ export default function Notifications() {
           data={items}
           keyExtractor={(i) => i.id}
           contentContainerStyle={{ paddingBottom: 120 }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.brand} />}
+          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor={colors.brand} />}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Feather name="bell" size={40} color={colors.muted} />

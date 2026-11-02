@@ -35,7 +35,7 @@ export default function Servizio() {
         <FlatList
           data={data || []}
           keyExtractor={(i) => i.id}
-          onRefresh={refetch}
+          onRefresh={() => { refetch(); }}
           refreshing={isFetching}
           contentContainerStyle={{ paddingBottom: 120 }}
           ListEmptyComponent={

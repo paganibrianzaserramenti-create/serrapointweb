@@ -33,7 +33,7 @@ export default function Orders() {
           data={data || []}
           keyExtractor={(i) => i.id}
           contentContainerStyle={{ paddingHorizontal: spacing.xl, paddingBottom: 120, gap: spacing.md }}
-          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={colors.brand} />}
+          refreshControl={<RefreshControl refreshing={isRefetching} onRefresh={() => { refetch(); }} tintColor={colors.brand} />}
           ListEmptyComponent={
             <View style={styles.empty}>
               <Feather name="shopping-bag" size={40} color={colors.muted} />

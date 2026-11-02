@@ -101,3 +101,8 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - **Email per azienda** (`GET/PUT /api/brand/email`, `POST /api/brand/email/test`, `GET /api/brand/email/log`): (A) email di ricezione avvisi (referral, garanzie, ticket) → `notify_workshop`; (B) email mittente + SMTP (host/porta/utente/password/TLS) per aggiornamenti post-vendita ai clienti → `notify_customer` (fasi ordine). Password mai esposta (GET pubblico /brand la rimuove); invii best-effort registrati in `email_log` (sent / failed / queued_no_smtp).
 - Lint: regola `react/no-unescaped-entities` disattivata (testi italiani); import inutilizzati rimossi; `tsc --noEmit` pulito; bundle web 200.
 - Nessun test E2E visivo eseguito su richiesta dell'utente (solo compilazione + verifiche API curl).
+
+## Iterazione 11 — Upgrade Expo SDK 57 → 58
+- `expo@^58.0.0`, React Native 0.88.1, React 19.3, expo-router ~58.0.29, reanimated 4.7.1; `expo install --fix`; `expo-doctor` 20/20 OK.
+- Adattamenti Strict TypeScript API (RN 0.88): `StyleSheet.NamedStyles` sostituito da tipo locale in `src/theme.ts`; `RefreshControl onRefresh` wrappato; `ListHeaderComponent` null→undefined. `tsc --noEmit` pulito, bundle web 200, welcome renderizzata.
+- Nota: Expo Go sul telefono deve essere aggiornato alla versione che supporta SDK 58.

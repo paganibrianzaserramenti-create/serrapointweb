@@ -48,7 +48,7 @@ export default function Offerte() {
         <FlatList
           data={items}
           keyExtractor={(i) => i.key}
-          onRefresh={refetch}
+          onRefresh={() => { refetch(); }}
           refreshing={promos.isFetching || social.isFetching}
           contentContainerStyle={{ paddingBottom: 120 }}
           ListHeaderComponent={
@@ -58,7 +58,7 @@ export default function Offerte() {
                 <Text style={styles.sampleText}>Post di esempio: collega Instagram e Facebook dal pannello per mostrare gli ultimi 10 post reali.</Text>
                 <Feather name="chevron-right" size={18} color={colors.onBrandTertiary} />
               </Pressable>
-            ) : null
+            ) : undefined
           }
           ListEmptyComponent={
             <View style={styles.empty}>
