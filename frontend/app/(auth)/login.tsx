@@ -8,6 +8,7 @@ import { useBrand, assetUrl } from "@/src/brand";
 import { Image } from "expo-image";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
+import { InstallBanner } from "@/src/components/install-banner";
 
 export default function Login() {
   const { login } = useAuth();
@@ -38,6 +39,7 @@ export default function Login() {
         contentContainerStyle={{ padding: spacing.xl, paddingTop: insets.top + spacing.xxxl, paddingBottom: insets.bottom + spacing.xxl }}
         keyboardShouldPersistTaps="handled"
       >
+        <InstallBanner />
         {brand.logo_url ? (
           <Image source={{ uri: assetUrl(brand.logo_url) }} style={styles.logo} contentFit="contain" />
         ) : null}

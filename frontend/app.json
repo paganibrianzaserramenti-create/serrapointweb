@@ -29,7 +29,15 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "SerraPoint",
+      "shortName": "SerraPoint",
+      "lang": "it",
+      "display": "standalone",
+      "orientation": "portrait",
+      "themeColor": "#C25946",
+      "backgroundColor": "#F9F8F6",
+      "description": "L'app del tuo serramentista: assistenza, tracciamento ordini, offerte e promemoria."
     },
     "plugins": [
       "expo-router",

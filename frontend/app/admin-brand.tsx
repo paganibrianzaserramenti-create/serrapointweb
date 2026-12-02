@@ -226,6 +226,12 @@ export default function AdminBrand() {
   const { brand, setBrand } = useBrand();
   const [form, setForm] = useState<Brand>(brand);
   const [saving, setSaving] = useState(false);
+  const [dayText, setDayText] = useState<Record<string, string>>({});
+  const [toast, setToast] = useState<string | null>(null);
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 2600);
+  };
   const [showAdvanced, setShowAdvanced] = useState(false);
 
   const { data: social, refetch: refetchSocial } = useQuery({ queryKey: ["socialConfig"], queryFn: api.socialConfig });
@@ -265,11 +271,11 @@ export default function AdminBrand() {
       qc.invalidateQueries({ queryKey: ["care"] });
       qc.invalidateQueries({ queryKey: ["socialPosts"] });
       qc.invalidateQueries({ queryKey: ["socialConfig"] });
+      showToast(colorsChanged ? "Salvato ✓ — i nuovi colori saranno visibili al prossimo avvio" : "Impostazioni salvate ✓");
       if (colorsChanged && Platform.OS === "web" && typeof window !== "undefined") {
-        window.location.reload();
+        setTimeout(() => window.location.reload(), 1200);
         return;
       }
-      Alert.alert("Salvato", colorsChanged ? "Impostazioni salvate. I nuovi colori saranno visibili ovunque al prossimo avvio dell'app." : "Impostazioni del brand aggiornate.");
     } catch (e: any) {
       Alert.alert("Errore", e.message);
     } finally {
@@ -418,8 +424,15 @@ export default function AdminBrand() {
 
         <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase (su un percorso base di 90 giorni; si adatta in proporzione se l'ordine ha una durata diversa)">
           {[...form.order_phases].sort((a, b) => a.day - b.day).map((p) => {
-            const idx = form.order_phases.findIndex((x) => x.key === p.key);
-            const setPhase = (patch: Partial<OrderPhase>) => set({ order_phases: form.order_phases.map((x, i) => (i === idx ? { ...x, ...patch } : x)) });
+            // Aggiornamento funzionale: nessuna perdita di caratteri digitando velocemente
+            const setPhase = (patch: Partial<OrderPhase>) => setForm((f) => ({ ...f, order_phases: f.order_phases.map((x) => (x.key === p.key ? { ...x, ...patch } : x)) }));
+            const dayValue = dayText[p.key] ?? String(p.day);
+            const onDayChange = (v: string) => {
+              const digits = v.replace(/\D/g, "").slice(0, 3);
+              setDayText((d) => ({ ...d, [p.key]: digits }));
+              if (digits !== "") setPhase({ day: Math.min(365, parseInt(digits, 10)) });
+            };
+            const onDayBlur = () => setDayText((d) => { const n = { ...d }; delete n[p.key]; return n; });
             return (
               <View key={p.key} style={styles.typeCard} testID={`brand-phase-${p.key}`}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
@@ -427,10 +440,11 @@ export default function AdminBrand() {
                   <TextInput testID={`brand-phase-title-${p.key}`} value={p.title} onChangeText={(v) => setPhase({ title: v })} placeholder="Titolo fase" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1, minWidth: 0 }]} />
                   <View style={styles.dayBox}>
                     <Text style={styles.dayLabel}>Giorno</Text>
-                    <TextInput testID={`brand-phase-day-${p.key}`} value={String(p.day)} onChangeText={(v) => setPhase({ day: Math.max(0, Math.min(365, parseInt(v.replace(/\D/g, ""), 10) || 0)) })} keyboardType="number-pad" style={styles.dayInput} maxLength={3} />
+                    <TextInput testID={`brand-phase-day-${p.key}`} value={dayValue} onChangeText={onDayChange} onBlur={onDayBlur} selectTextOnFocus keyboardType="number-pad" style={styles.dayInput} maxLength={3} />
                   </View>
                 </View>
-                <TextInput testID={`brand-phase-body-${p.key}`} value={p.body} onChangeText={(v) => setPhase({ body: v })} placeholder="Messaggio inviato al cliente" placeholderTextColor={colors.muted} multiline numberOfLines={4} style={[styles.input, { minHeight: 96, textAlignVertical: "top", marginTop: spacing.sm }]} />
+                <TextInput testID={`brand-phase-body-${p.key}`} value={p.body} onChangeText={(v) => setPhase({ body: v })} placeholder="Messaggio inviato al cliente" placeholderTextColor={colors.muted} multiline numberOfLines={4} scrollEnabled={false} maxLength={600} style={[styles.input, { minHeight: 96, textAlignVertical: "top", marginTop: spacing.sm }]} />
+                <Text style={styles.counter}>{p.body.length}/600</Text>
               </View>
             );
           })}
@@ -474,6 +488,12 @@ export default function AdminBrand() {
         </Section>
       </ScrollView>
 
+      {toast ? (
+        <View pointerEvents="none" style={[styles.toast, { bottom: insets.bottom + 84 }]} testID="brand-toast">
+          <Feather name="check-circle" size={16} color={colors.onBrand} />
+          <Text style={styles.toastText}>{toast}</Text>
+        </View>
+      ) : null}
       <View style={[styles.footer, { paddingBottom: insets.bottom + spacing.md }]}>
         <BrandButton testID="brand-save" title="Salva modifiche" onPress={save} loading={saving} />
       </View>
@@ -524,6 +544,9 @@ const styles = StyleSheet.create({
   phaseIcon: { width: 32, height: 32, alignItems: "center", justifyContent: "center", backgroundColor: colors.brand },
   dayBox: { alignItems: "center", width: 56, flexShrink: 0 },
   dayLabel: { fontFamily: fonts.bodyMedium, fontSize: 9, letterSpacing: 1, textTransform: "uppercase", color: colors.muted },
+  counter: { fontFamily: fonts.body, fontSize: 10, color: colors.muted, textAlign: "right", marginTop: 2 },
+  toast: { position: "absolute", left: spacing.xl, right: spacing.xl, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, backgroundColor: colors.onSurface, ...Platform.select({ web: { boxShadow: "0 6px 20px rgba(0,0,0,0.25)" } as any, default: { elevation: 6 } }) },
+  toastText: { flex: 1, fontFamily: fonts.bodySemi, fontSize: 13, color: colors.onBrand },
   dayInput: { width: 52, textAlign: "center", fontFamily: fonts.bodySemi, fontSize: 16, color: colors.onSurface, borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: 4 },
   addRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
   addText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.brand },

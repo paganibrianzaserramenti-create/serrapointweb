@@ -106,3 +106,8 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - `expo@^58.0.0`, React Native 0.88.1, React 19.3, expo-router ~58.0.29, reanimated 4.7.1; `expo install --fix`; `expo-doctor` 20/20 OK.
 - Adattamenti Strict TypeScript API (RN 0.88): `StyleSheet.NamedStyles` sostituito da tipo locale in `src/theme.ts`; `RefreshControl onRefresh` wrappato; `ListHeaderComponent` null→undefined. `tsc --noEmit` pulito, bundle web 200, welcome renderizzata.
 - Nota: Expo Go sul telefono deve essere aggiornato alla versione che supporta SDK 58.
+
+## Iterazione 12 — Fix messaggi automatici + PWA
+- Fasi tracciamento (messaggi automatici): aggiornamenti di stato funzionali (niente caratteri persi), campo "giorno" editabile liberamente (svuota/riscrivi, selezione al focus), contatore 0/600 sul messaggio, toast "Impostazioni salvate ✓" al salvataggio (al posto dell'alert). Persistenza backend verificata via API (PUT → GET dopo reload).
+- PWA: `public/index.html` (template web con manifest, theme-color, meta Apple `apple-mobile-web-app-capable/status-bar-style/title`, apple-touch-icon, registrazione `sw.js`), `public/manifest.webmanifest` (name SerraPoint, display standalone, colori, icone 192/512 + maskable), icone generate in `public/icons/`, `app.json → web` con name/display/themeColor. `expo export --platform web` OK (dist verificato). Banner "Installa SerraPoint sul tuo telefono" (solo web, non in standalone, chiudibile con memoria) nella schermata login.
+- URL web: https://window-care-app.preview.emergentagent.com (anteprima); in produzione l'URL di Publish.
