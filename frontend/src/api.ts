@@ -192,7 +192,7 @@ export const api = {
   tenantLookup: (slug: string) => apiFetch(`/t/${encodeURIComponent(slug)}`),
   registerBusiness: (b: any) => apiFetch("/auth/register-business", { method: "POST", body: JSON.stringify(b) }),
   myTenant: () => apiFetch("/tenants/me"),
-  billingCheckout: (interval: "month" | "year") => apiFetch("/billing/checkout", { method: "POST", body: JSON.stringify({ interval }) }),
+  billingCheckout: () => apiFetch("/billing/checkout", { method: "POST", body: JSON.stringify({}) }),
   billingConfirm: (sessionId: string) => apiFetch(`/billing/confirm?session_id=${encodeURIComponent(sessionId)}`),
   billingPortal: () => apiFetch("/billing/portal", { method: "POST" }),
   billingStatus: () => apiFetch("/billing/status"),

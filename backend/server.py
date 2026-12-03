@@ -225,11 +225,23 @@ def tenant_effective_status(t: dict) -> str:
     return "blocked"
 
 
+# Tariffa iniziale della piattaforma: 187 € ogni 15 giorni (modificabile dal Super Admin)
+DEFAULT_AMOUNT_CENTS = 18700
+DEFAULT_PERIOD_DAYS = 15
+
+
+def period_label(days: int) -> str:
+    return "ogni giorno" if days == 1 else f"ogni {days} giorni"
+
+
 async def get_settings() -> dict:
     s = await db.platform_settings.find_one({"id": "settings"}, {"_id": 0})
     if not s:
-        s = {"id": "settings", "default_monthly_cents": 50000, "default_yearly_cents": 500000}
+        s = {"id": "settings", "default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS}
         await db.platform_settings.insert_one(dict(s))
+    if "default_amount_cents" not in s:  # migrazione dal vecchio modello mensile/annuale
+        s.update({"default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS})
+        await db.platform_settings.update_one({"id": "settings"}, {"$set": {"default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS}})
     return s
 
 
@@ -246,8 +258,8 @@ def tenant_admin_status(t: dict) -> str:
 
 async def tenant_public(t: dict) -> dict:
     s = await get_settings()
-    monthly = t.get("monthly_cents") or s["default_monthly_cents"]
-    yearly = t.get("yearly_cents") or s["default_yearly_cents"]
+    amount = int(t.get("amount_cents") or s["default_amount_cents"])
+    period = int(t.get("period_days") or s["default_period_days"])
     return {
         "id": t["id"],
         "slug": t["slug"],
@@ -257,12 +269,11 @@ async def tenant_public(t: dict) -> dict:
         "manual_block": bool(t.get("manual_block")),
         "billing_status": t.get("billing_status"),
         "billing_exempt": bool(t.get("billing_exempt")),
-        "billing_interval": t.get("billing_interval"),
-        "monthly_cents": monthly,
-        "yearly_cents": yearly,
-        "custom_monthly_fee": monthly / 100,
-        "custom_yearly_fee": yearly / 100,
-        "custom_price": bool(t.get("monthly_cents") or t.get("yearly_cents")),
+        "amount_cents": amount,
+        "period_days": period,
+        "price_label": f"{amount / 100:g} € {period_label(period)}",
+        "custom_amount_fee": amount / 100,
+        "custom_price": bool(t.get("amount_cents") or t.get("period_days")),
         "trial_end": t.get("trial_end"),
         "current_period_end": t.get("current_period_end"),
         "has_subscription": bool(t.get("stripe_subscription_id")),
@@ -391,13 +402,13 @@ class OrderIn(BaseModel):
     user_id: str
     title: str  # es. "6 finestre PVC + 1 portafinestra"
     purchase_date: Optional[str] = None  # YYYY-MM-DD, default oggi
-    duration_days: int = Field(default=90, ge=7, le=365)
+    duration_days: int = Field(default=90, ge=1)
     internal_note: Optional[str] = ""  # visibile solo all'admin
 
 
 class OrderUpdate(BaseModel):
     status: Optional[Literal["in_corso", "completato", "annullato"]] = None
-    duration_days: Optional[int] = Field(default=None, ge=7, le=365)
+    duration_days: Optional[int] = Field(default=None, ge=1)
     purchase_date: Optional[str] = None
     title: Optional[str] = None
     internal_note: Optional[str] = None
@@ -442,10 +453,11 @@ class ProductTypeIn(BaseModel):
 
 class OrderPhaseIn(BaseModel):
     key: str
-    day: int = Field(ge=0, le=365)
+    day: int = Field(ge=0)  # nessun tetto massimo
     title: str = Field(min_length=1, max_length=80)
     body: str = Field(min_length=1, max_length=600)
     icon: Optional[str] = None
+    repeat_every_days: int = Field(default=0, ge=0)  # 0 = una sola volta; N = si ripete ogni N giorni finché l'ordine è in corso
 
 
 class RegisterPushIn(BaseModel):
@@ -471,6 +483,18 @@ class BrandIn(BaseModel):
     gallery: Optional[List[str]] = None
     product_types: Optional[List[ProductTypeIn]] = None
     order_phases: Optional[List[OrderPhaseIn]] = None
+    recurring_message: Optional["RecurringMessageIn"] = None
+
+
+class RecurringMessageIn(BaseModel):
+    """Messaggio automatico ricorrente, senza limite di durata: parte dopo la consegna/completamento dell'ordine."""
+    enabled: bool = False
+    every_days: int = Field(default=30, ge=1)  # nessun tetto massimo
+    title: str = Field(default="Come va con i tuoi serramenti?", max_length=80)
+    body: str = Field(default="Siamo sempre a disposizione per consigli, manutenzione e assistenza: rispondi a questo messaggio o apri un ticket dall'app.", max_length=600)
+
+
+BrandIn.model_rebuild()
 
 
 class BrandUploadIn(BaseModel):
@@ -632,7 +656,7 @@ class RegisterBusinessIn(BaseModel):
 
 
 class CheckoutIn(BaseModel):
-    interval: Literal["month", "year"] = "month"
+    interval: Optional[str] = None  # legacy, ignorato: la tariffa è "importo ogni N giorni"
 
 
 class MockCompleteIn(BaseModel):
@@ -647,10 +671,9 @@ class SimulateIn(BaseModel):
 class TenantPatchIn(BaseModel):
     manual_block: Optional[bool] = None
     name: Optional[str] = None
-    monthly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
-    yearly_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)
-    custom_monthly_fee: Optional[float] = Field(default=None, ge=0, le=100_000, description="EUR / mese (alias di monthly_cents)")
-    custom_yearly_fee: Optional[float] = Field(default=None, ge=0, le=1_000_000, description="EUR / anno (alias di yearly_cents)")
+    amount_cents: Optional[int] = Field(default=None, ge=0, le=10_000_000)   # 0 = usa tariffa generale
+    period_days: Optional[int] = Field(default=None, ge=0, le=365)           # 0 = usa frequenza generale
+    custom_amount_fee: Optional[float] = Field(default=None, ge=0, le=100_000, description="EUR (alias di amount_cents)")
     billing_exempt: Optional[bool] = None
     admin_status: Optional[Literal["auto", "active", "trial", "paused"]] = None
 
@@ -661,19 +684,18 @@ class TenantHitIn(BaseModel):
 
 
 class SettingsIn(BaseModel):
-    default_monthly_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)
-    default_yearly_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)
+    default_amount_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)  # Importo
+    default_period_days: Optional[int] = Field(default=None, ge=1, le=365)          # Frequenza di addebito in giorni
 
 
 def tenant_link(slug: str) -> str:
     return f"{PUBLIC_APP_URL}/?tenant={slug}"
 
 
-async def tenant_price_cents(t: dict, interval: str) -> int:
+async def tenant_price(t: dict) -> tuple[int, int]:
+    """(importo in centesimi, frequenza in giorni) effettivi: personalizzati oppure tariffa generale."""
     s = await get_settings()
-    if interval == "year":
-        return int(t.get("yearly_cents") or s["default_yearly_cents"])
-    return int(t.get("monthly_cents") or s["default_monthly_cents"])
+    return int(t.get("amount_cents") or s["default_amount_cents"]), int(t.get("period_days") or s["default_period_days"])
 
 
 @api.post("/auth/register-business")
@@ -690,7 +712,7 @@ async def register_business(payload: RegisterBusinessIn):
         "id": make_id(), "slug": slug, "name": payload.company_name.strip(),
         "manual_block": False, "billing_exempt": False, "billing_status": None,
         "stripe_customer_id": None, "stripe_subscription_id": None,
-        "monthly_cents": None, "yearly_cents": None, "billing_interval": None,
+        "amount_cents": None, "period_days": None,
         "trial_end": None, "current_period_end": None,
         "owner_email": email, "created_at": now_utc().isoformat(),
     }
@@ -793,21 +815,21 @@ async def my_tenant(u=Depends(require_admin)):
     return out
 
 
-def _stripe_price(t: dict, interval: str, amount: int):
+def _stripe_price(t: dict, period_days: int, amount: int):
     return stripe.Price.create(
-        currency="eur", unit_amount=amount, recurring={"interval": interval},
+        currency="eur", unit_amount=amount, recurring={"interval": "day", "interval_count": period_days},
         product_data={"name": f"Abbonamento app {t['name']}"}, metadata={"tenant_id": t["id"]})
 
 
-def _period_end(interval: str) -> datetime:
-    return now_utc() + timedelta(days=365 if interval == "year" else 30)
+def _period_end(period_days: int) -> datetime:
+    return now_utc() + timedelta(days=max(1, period_days))
 
 
 async def simulate_billing_event(t: dict, event: str) -> dict:
     """Simula gli eventi Stripe (webhook) in modalità demo/test: stesso effetto sul tenant degli eventi reali."""
-    interval = t.get("billing_interval") or "month"
+    _, period = await tenant_price(t)
     if event == "paid":
-        upd = {"billing_status": "active", "current_period_end": _period_end(interval).isoformat(), "trial_used": True,
+        upd = {"billing_status": "active", "current_period_end": _period_end(period).isoformat(), "trial_used": True,
                "stripe_subscription_id": t.get("stripe_subscription_id") or f"mock_sub_{make_id()[:10]}"}
     elif event == "payment_failed":
         upd = {"billing_status": "past_due"}
@@ -822,16 +844,16 @@ async def simulate_billing_event(t: dict, event: str) -> dict:
 @api.post("/billing/checkout")
 async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
     t = u["_tenant"]
-    amount = await tenant_price_cents(t, payload.interval)
+    amount, period = await tenant_price(t)
     if amount < 50:
         raise HTTPException(400, "Tariffa non configurata")
     if STRIPE_MOCK:
         # Nessun account Stripe: pagina di pagamento simulata dentro l'app (stesso flusso, nessun addebito reale)
         session_id = f"mock_cs_{make_id()}"
-        await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_interval": payload.interval, "last_checkout_session": session_id,
+        await db.tenants.update_one({"id": t["id"]}, {"$set": {"last_checkout_session": session_id,
                                                                "last_checkout_amount": amount, "last_checkout_status": "open"}})
         return {"url": f"{PUBLIC_APP_URL}/mock-checkout?session_id={session_id}&tenant={t['slug']}", "session_id": session_id,
-                "test_mode": True, "mock": True, "amount_cents": amount, "interval": payload.interval,
+                "test_mode": True, "mock": True, "amount_cents": amount, "period_days": period,
                 "trial_days": TRIAL_DAYS if not t.get("trial_used") else 0}
     if not stripe.api_key:
         raise HTTPException(500, "Stripe non configurato")
@@ -841,8 +863,8 @@ async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
         sub_data["trial_period_days"] = trial
     params: dict = dict(
         mode="subscription",
-        line_items=[{"price_data": {"currency": "eur", "unit_amount": amount, "recurring": {"interval": payload.interval},
-                                    "product_data": {"name": f"Abbonamento app {t['name']} ({'annuale' if payload.interval == 'year' else 'mensile'})"}},
+        line_items=[{"price_data": {"currency": "eur", "unit_amount": amount, "recurring": {"interval": "day", "interval_count": period},
+                                    "product_data": {"name": f"Abbonamento app {t['name']} ({period_label(period)})"}},
                      "quantity": 1}],
         subscription_data=sub_data, metadata={"tenant_id": t["id"]},
         success_url=f"{PUBLIC_APP_URL}/billing-return?session_id={{CHECKOUT_SESSION_ID}}&tenant={t['slug']}",
@@ -862,7 +884,7 @@ async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
     except stripe.error.StripeError as e:
         logger.exception("Stripe checkout failed")
         raise HTTPException(502, f"Stripe: {getattr(e, 'user_message', None) or str(e)}")
-    await db.tenants.update_one({"id": t["id"]}, {"$set": {"billing_interval": payload.interval, "last_checkout_session": session.id,
+    await db.tenants.update_one({"id": t["id"]}, {"$set": {"last_checkout_session": session.id,
                                                            "last_checkout_amount": amount}})
     return {"url": session.url, "session_id": session.id, "test_mode": STRIPE_TEST_PROXY}
 
@@ -879,7 +901,6 @@ async def apply_subscription(tid: str, sub) -> None:
     items = sub.get("items", {}).get("data", [])
     if items:
         upd["stripe_subscription_item_id"] = items[0]["id"]
-        upd["billing_interval"] = items[0]["price"]["recurring"]["interval"]
     await db.tenants.update_one({"id": tid}, {"$set": upd})
 
 
@@ -894,9 +915,9 @@ async def billing_mock_complete(payload: MockCompleteIn, u=Depends(require_admin
     if payload.outcome == "declined":
         await db.tenants.update_one({"id": t["id"]}, {"$set": {"last_checkout_status": "declined"}})
         return {"status": "declined", "message": "La carta è stata rifiutata. Nessun addebito effettuato."}
-    interval = t.get("billing_interval") or "month"
+    _, period = await tenant_price(t)
     trial = not t.get("trial_used")
-    end = now_utc() + timedelta(days=TRIAL_DAYS) if trial else _period_end(interval)
+    end = now_utc() + timedelta(days=TRIAL_DAYS) if trial else _period_end(period)
     await db.tenants.update_one({"id": t["id"]}, {"$set": {
         "billing_status": "trialing" if trial else "active",
         "stripe_customer_id": t.get("stripe_customer_id") or f"mock_cus_{make_id()[:10]}",
@@ -1026,9 +1047,7 @@ async def stripe_webhook(request: Request):
 # ---- Pannello Amministratore Generale (super admin) ----
 def monthly_equivalent_cents(v: dict) -> int:
     """Ricavo mensile equivalente di un tenant in base al piano scelto (annuale / 12)."""
-    if v.get("billing_interval") == "year":
-        return int(v["yearly_cents"] / 12)
-    return int(v["monthly_cents"])
+    return int(v["amount_cents"] * 30 / max(1, v["period_days"]))
 
 
 @api.get("/platform/stats")
@@ -1056,7 +1075,7 @@ async def platform_stats(_=Depends(require_superadmin)):
             clients[k] += 1
     mrr = trial_mrr = 0
     paying = trialing = exempt = blocked = pending = 0
-    plans = {"month": 0, "year": 0}
+    plans = {"default": 0, "custom": 0}
     for t in tenants:
         v = await tenant_public(t)
         if v["billing_exempt"]:
@@ -1064,7 +1083,7 @@ async def platform_stats(_=Depends(require_superadmin)):
         elif v["billing_status"] == "active" and not v["manual_block"]:
             paying += 1
             mrr += monthly_equivalent_cents(v)
-            plans[v.get("billing_interval") or "month"] = plans.get(v.get("billing_interval") or "month", 0) + 1
+            plans["custom" if v["custom_price"] else "default"] = plans.get("custom" if v["custom_price"] else "default", 0) + 1
         elif v["billing_status"] == "trialing" and not v["manual_block"]:
             trialing += 1
             trial_mrr += monthly_equivalent_cents(v)
@@ -1120,15 +1139,13 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
     t = await db.tenants.find_one({"id": tenant_id}, {"_id": 0})
     if not t:
         raise HTTPException(404, "Azienda non trovata")
-    upd = {k: v for k, v in payload.dict().items() if v is not None and k not in ("custom_monthly_fee", "custom_yearly_fee", "admin_status")}
-    if payload.custom_monthly_fee is not None:
-        upd["monthly_cents"] = int(round(payload.custom_monthly_fee * 100))
-    if payload.custom_yearly_fee is not None:
-        upd["yearly_cents"] = int(round(payload.custom_yearly_fee * 100))
-    if "monthly_cents" in upd and upd["monthly_cents"] == 0:
-        upd["monthly_cents"] = None
-    if "yearly_cents" in upd and upd["yearly_cents"] == 0:
-        upd["yearly_cents"] = None
+    upd = {k: v for k, v in payload.dict().items() if v is not None and k not in ("custom_amount_fee", "admin_status")}
+    if payload.custom_amount_fee is not None:
+        upd["amount_cents"] = int(round(payload.custom_amount_fee * 100))
+    if "amount_cents" in upd and upd["amount_cents"] == 0:
+        upd["amount_cents"] = None
+    if "period_days" in upd and upd["period_days"] == 0:
+        upd["period_days"] = None
     if payload.admin_status:
         # Stato impostato dal proprietario della piattaforma: prevale/integra lo stato Stripe
         if payload.admin_status == "paused":
@@ -1148,11 +1165,10 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
         await db.tenants.update_one({"id": tenant_id}, {"$set": upd})
         t.update(upd)
     # Se cambia la tariffa e c'è un abbonamento Stripe attivo, aggiorna il prezzo dal prossimo rinnovo
-    if ("monthly_cents" in upd or "yearly_cents" in upd) and t.get("stripe_subscription_id") and stripe.api_key and not STRIPE_TEST_PROXY:
-        interval = t.get("billing_interval") or "month"
-        amount = await tenant_price_cents(t, interval)
+    if ("amount_cents" in upd or "period_days" in upd) and t.get("stripe_subscription_id") and STRIPE_LIVE:
+        amount, period = await tenant_price(t)
         try:
-            price = await run_in_threadpool(_stripe_price, t, interval, amount)
+            price = await run_in_threadpool(_stripe_price, t, period, amount)
             sub = await run_in_threadpool(lambda: stripe.Subscription.retrieve(t["stripe_subscription_id"]))
             item = sub["items"]["data"][0]
             await run_in_threadpool(lambda: stripe.Subscription.modify(sub.id, items=[{"id": item.id, "price": price.id}], proration_behavior="none"))
@@ -1699,6 +1715,8 @@ DEFAULT_BRAND = {
     "website": "https://www.brianzaserramenti.it",
     "hours": "Lun–Ven 8:30–12:30 / 14:00–18:00",
     "notification_signature": "Il team di Brianza Serramenti",
+    "recurring_message": {"enabled": False, "every_days": 30, "title": "Come va con i tuoi serramenti?",
+                          "body": "Siamo sempre a disposizione per consigli, manutenzione e assistenza: rispondi a questo messaggio o apri un ticket dall'app."},
     "whatsapp": "",
     "gallery": [],
     "product_types": [
@@ -1723,6 +1741,7 @@ async def get_brand_doc() -> dict:
         b["order_phases"] = [dict(p) for p in ORDER_PHASES]
     b.setdefault("whatsapp", "")
     b.setdefault("gallery", [])
+    b["recurring_message"] = {**DEFAULT_BRAND["recurring_message"], **(b.get("recurring_message") or {})}
     for t in b.get("product_types", []):
         t.setdefault("maintenance_interval_months", 6)
     b["email_settings"] = {**EMAIL_DEFAULT, **(b.get("email_settings") or {})}
@@ -2245,6 +2264,7 @@ async def order_view(o: dict) -> dict:
             current_idx = i
         phases.append({
             "key": p["key"], "title": p["title"], "icon": p["icon"], "body": p["body"],
+            "repeat_every_days": int(p.get("repeat_every_days") or 0),
             "day": d, "date": (start + timedelta(days=d)).isoformat(), "reached": reached,
         })
     view = {k: v for k, v in o.items() if k not in ("_id", "internal_note")}
@@ -2268,14 +2288,38 @@ async def sync_order_messages(o: dict) -> None:
     sig = (brand.get("notification_signature") or "").strip()
     suffix = f"\n\n— {sig}" if sig else ""
     new_msgs = []
+    today = now_utc().date()
+
+    def msg(key: str, title: str, body: str, icon: str, when: date) -> dict:
+        sent_at = min(datetime.combine(when, datetime.min.time()).replace(hour=9, tzinfo=timezone.utc), now_utc())
+        return {"id": make_id(), "order_id": o["id"], "user_id": o["user_id"], "order_title": o["title"],
+                "phase_key": key, "title": title, "body": body + suffix, "icon": icon, "read": False, "created_at": sent_at.isoformat()}
+
+    in_progress = o["status"] == "in_corso"
     for p in view["phases"]:
         if p["reached"] and p["key"] not in existing:
-            sent_at = min(datetime.fromisoformat(p["date"]).replace(hour=9, tzinfo=timezone.utc), now_utc())
-            new_msgs.append({
-                "id": make_id(), "order_id": o["id"], "user_id": o["user_id"], "order_title": o["title"],
-                "phase_key": p["key"], "title": p["title"], "body": p["body"] + suffix, "icon": p["icon"],
-                "read": False, "created_at": sent_at.isoformat(),
-            })
+            new_msgs.append(msg(p["key"], p["title"], p["body"], p["icon"], date.fromisoformat(p["date"])))
+        # Ripetizione libera della fase (ogni N giorni) finché l'ordine è in corso
+        rep_days = int(p.get("repeat_every_days") or 0)
+        if rep_days > 0 and in_progress and p["reached"]:
+            first = date.fromisoformat(p["date"])
+            k = 1
+            while first + timedelta(days=rep_days * k) <= today:
+                key = f"{p['key']}#{k}"
+                if key not in existing:
+                    new_msgs.append(msg(key, p["title"], p["body"], p["icon"], first + timedelta(days=rep_days * k)))
+                k += 1
+    # Messaggio ricorrente post-consegna (indefinito, ogni N giorni) configurato dall'azienda
+    rm = brand.get("recurring_message") or {}
+    if rm.get("enabled") and int(rm.get("every_days") or 0) > 0 and o["status"] != "annullato":
+        every = int(rm["every_days"])
+        anchor = date.fromisoformat(o["completed_at"][:10]) if o.get("completed_at") else date.fromisoformat(view["estimated_date"])
+        k = 1
+        while anchor + timedelta(days=every * k) <= today:
+            key = f"followup#{k}"
+            if key not in existing:
+                new_msgs.append(msg(key, rm.get("title") or "Novità da noi", rm.get("body") or "", "message-circle", anchor + timedelta(days=every * k)))
+            k += 1
     if o["status"] == "completato" and COMPLETED_MSG["key"] not in existing:
         new_msgs.append({
             "id": make_id(), "order_id": o["id"], "user_id": o["user_id"], "order_title": o["title"],
@@ -2441,6 +2485,8 @@ async def update_order(order_id: str, payload: OrderUpdate, _=Depends(require_ad
             date.fromisoformat(update["purchase_date"])
         except ValueError:
             raise HTTPException(400, "Data acquisto non valida (formato AAAA-MM-GG)")
+    if update.get("status") == "completato" and o.get("status") != "completato":
+        update["completed_at"] = now_utc().isoformat()  # ancora per i messaggi ricorrenti post-consegna
     if update:
         await db.orders.update_one({"id": order_id}, {"$set": update})
         o.update(update)
@@ -2638,7 +2684,7 @@ async def ensure_default_tenant() -> dict:
             "id": make_id(), "slug": DEFAULT_TENANT_SLUG, "name": "Brianza Serramenti",
             "manual_block": False, "billing_exempt": True, "billing_status": None,
             "stripe_customer_id": None, "stripe_subscription_id": None,
-            "monthly_cents": None, "yearly_cents": None, "billing_interval": None,
+            "amount_cents": None, "period_days": None,
             "trial_end": None, "current_period_end": None, "owner_email": ADMIN_EMAIL,
             "created_at": now_utc().isoformat(),
         }

@@ -15,12 +15,12 @@ export type User = {
     status: "active" | "blocked" | "pending";
     billing_status?: string | null;
     billing_exempt?: boolean;
-    monthly_cents: number;
-    yearly_cents: number;
     trial_end?: string | null;
     current_period_end?: string | null;
     has_subscription?: boolean;
-    billing_interval?: "month" | "year" | null;
+    amount_cents: number;
+    period_days: number;
+    price_label?: string;
     stripe_mode?: "mock" | "emergent-test" | "live";
   };
   referral_code: string;

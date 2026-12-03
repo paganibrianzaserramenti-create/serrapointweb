@@ -8,7 +8,7 @@ import { api } from "@/src/api";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
 
-const DURATIONS = [60, 75, 90, 120];
+const DURATIONS = [60, 75, 90, 120, 180];
 
 export default function AdminOrderNew() {
   const insets = useSafeAreaInsets();
@@ -99,6 +99,7 @@ export default function AdminOrderNew() {
             </Pressable>
           ))}
         </View>
+        <TextInput testID="order-duration-custom" value={String(duration)} onChangeText={(v) => setDuration(parseInt(v.replace(/\D/g, ""), 10) || 0)} keyboardType="number-pad" placeholder="Durata personalizzata in giorni (nessun limite)" placeholderTextColor={colors.muted} style={styles.input} />
 
         <Text style={styles.label}>Nota interna (solo admin)</Text>
         <TextInput testID="order-note" value={note} onChangeText={setNote} placeholder="es. vetri in ritardo dal fornitore" placeholderTextColor={colors.muted} style={styles.input} multiline />

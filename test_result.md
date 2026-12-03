@@ -155,3 +155,9 @@ frontend:
 ## Iteration 10 (main agent, no E2E by user request) — Dual email system
 - Backend: GET/PUT /api/brand/email (admin), POST /api/brand/email/test, GET /api/brand/email/log. Hooks: service request + referral → inbound email; order phase messages → outbound to client. Verified via curl: save, masked password, public /brand has no smtp.
 - Frontend: admin-brand.tsx EmailSettingsSection (testIDs email-inbound, email-outbound, email-smtp-*, email-save, email-test).
+
+## Iteration 11 (main agent) — Pricing 187 € / 15 days, /super-admin, unlimited automated messages
+- Pricing model replaced: platform settings default_amount_cents=18700 + default_period_days=15 (auto-migrated); per-tenant amount_cents/period_days overrides (0 = default) + custom_amount_fee EUR alias; tenant_public has amount_cents, period_days, price_label, custom_amount_fee (monthly/yearly/billing_interval REMOVED). POST /api/billing/checkout no longer needs interval; returns amount_cents + period_days (mock) / Stripe recurring {interval:'day', interval_count: period}. Stats MRR = amount*30/period.
+- Superadmin route renamed to /super-admin (old /superadmin redirects). Fee sheet: fee-amount, fee-period, presets fee-preset-100/187/250/500. Card shows "Tariffa: 187 € ogni 15 giorni".
+- Billing screen: single plan card (plan-price, plan-period), no toggle. mock-checkout shows amount + "ogni N giorni".
+- Automated messages: OrderPhaseIn.day no upper cap (ge=0), repeat_every_days per phase (0=once; else repeats every N days while order in_corso, keys phase#k). Brand recurring_message {enabled, every_days (ge=1, no cap), title, body} → messages followup#k every N days after completed_at/estimated_date indefinitely. Orders duration_days: ge=1, no cap. Admin UI: brand-phase-repeat-<key>, recurring-enabled/every/title/body, order-duration-custom.

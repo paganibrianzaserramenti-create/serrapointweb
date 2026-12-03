@@ -422,15 +422,15 @@ export default function AdminBrand() {
           </View>
         </Section>
 
-        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase (su un percorso base di 90 giorni; si adatta in proporzione se l'ordine ha una durata diversa)">
+        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase, senza limiti di durata (i giorni sono riferiti a un percorso base di 90 giorni e si adattano in proporzione alla durata reale dell'ordine). Con 'Ripeti ogni' il messaggio si rinvia periodicamente finché l'ordine è in corso.">
           {[...form.order_phases].sort((a, b) => a.day - b.day).map((p) => {
             // Aggiornamento funzionale: nessuna perdita di caratteri digitando velocemente
             const setPhase = (patch: Partial<OrderPhase>) => setForm((f) => ({ ...f, order_phases: f.order_phases.map((x) => (x.key === p.key ? { ...x, ...patch } : x)) }));
             const dayValue = dayText[p.key] ?? String(p.day);
             const onDayChange = (v: string) => {
-              const digits = v.replace(/\D/g, "").slice(0, 3);
+              const digits = v.replace(/\D/g, "").slice(0, 4);
               setDayText((d) => ({ ...d, [p.key]: digits }));
-              if (digits !== "") setPhase({ day: Math.min(365, parseInt(digits, 10)) });
+              if (digits !== "") setPhase({ day: parseInt(digits, 10) });
             };
             const onDayBlur = () => setDayText((d) => { const n = { ...d }; delete n[p.key]; return n; });
             return (
@@ -440,14 +440,30 @@ export default function AdminBrand() {
                   <TextInput testID={`brand-phase-title-${p.key}`} value={p.title} onChangeText={(v) => setPhase({ title: v })} placeholder="Titolo fase" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1, minWidth: 0 }]} />
                   <View style={styles.dayBox}>
                     <Text style={styles.dayLabel}>Giorno</Text>
-                    <TextInput testID={`brand-phase-day-${p.key}`} value={dayValue} onChangeText={onDayChange} onBlur={onDayBlur} selectTextOnFocus keyboardType="number-pad" style={styles.dayInput} maxLength={3} />
+                    <TextInput testID={`brand-phase-day-${p.key}`} value={dayValue} onChangeText={onDayChange} onBlur={onDayBlur} selectTextOnFocus keyboardType="number-pad" style={styles.dayInput} maxLength={4} />
                   </View>
+                </View>
+                <View style={styles.repeatRow}>
+                  <Feather name="repeat" size={14} color={colors.muted} />
+                  <Text style={styles.repeatLabel}>Ripeti ogni</Text>
+                  <TextInput testID={`brand-phase-repeat-${p.key}`} value={p.repeat_every_days ? String(p.repeat_every_days) : ""} onChangeText={(v) => setPhase({ repeat_every_days: parseInt(v.replace(/\D/g, ""), 10) || 0 })} placeholder="—" placeholderTextColor={colors.muted} keyboardType="number-pad" style={styles.repeatInput} maxLength={4} />
+                  <Text style={styles.repeatLabel}>{p.repeat_every_days ? "giorni, finché l'ordine è in corso" : "giorni (vuoto = una sola volta)"}</Text>
                 </View>
                 <TextInput testID={`brand-phase-body-${p.key}`} value={p.body} onChangeText={(v) => setPhase({ body: v })} placeholder="Messaggio inviato al cliente" placeholderTextColor={colors.muted} multiline numberOfLines={4} scrollEnabled={false} maxLength={600} style={[styles.input, { minHeight: 96, textAlignVertical: "top", marginTop: spacing.sm }]} />
                 <Text style={styles.counter}>{p.body.length}/600</Text>
               </View>
             );
           })}
+        </Section>
+
+        <Section icon="repeat" title="Messaggio ricorrente dopo la consegna" subtitle="Resta in contatto con il cliente a tempo indeterminato: un messaggio automatico ogni N giorni dopo l'installazione, senza limite massimo">
+          <View style={styles.switchRow}>
+            <Text style={styles.switchLabel}>Attivo</Text>
+            <Switch testID="recurring-enabled" value={form.recurring_message.enabled} onValueChange={(v) => set({ recurring_message: { ...form.recurring_message, enabled: v } })} trackColor={{ true: colors.brand, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+          </View>
+          <Field testID="recurring-every" label="Ogni quanti giorni" value={form.recurring_message.every_days ? String(form.recurring_message.every_days) : ""} onChange={(v: string) => set({ recurring_message: { ...form.recurring_message, every_days: parseInt(v.replace(/\D/g, ""), 10) || 0 } })} placeholder="30" keyboardType="number-pad" />
+          <Field testID="recurring-title" label="Titolo" value={form.recurring_message.title} onChange={(v: string) => set({ recurring_message: { ...form.recurring_message, title: v } })} placeholder="Come va con i tuoi serramenti?" />
+          <Field testID="recurring-body" label="Messaggio" value={form.recurring_message.body} onChange={(v: string) => set({ recurring_message: { ...form.recurring_message, body: v } })} placeholder="Testo inviato periodicamente al cliente" multiline />
         </Section>
 
         <Section icon="package" title="Tipi di prodotto e guide" subtitle="Usati nelle richieste, nella lettura fatture, nelle guide e nei promemoria di manutenzione">
@@ -547,6 +563,9 @@ const styles = StyleSheet.create({
   counter: { fontFamily: fonts.body, fontSize: 10, color: colors.muted, textAlign: "right", marginTop: 2 },
   toast: { position: "absolute", left: spacing.xl, right: spacing.xl, flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.md, paddingHorizontal: spacing.lg, backgroundColor: colors.onSurface, ...Platform.select({ web: { boxShadow: "0 6px 20px rgba(0,0,0,0.25)" } as any, default: { elevation: 6 } }) },
   toastText: { flex: 1, fontFamily: fonts.bodySemi, fontSize: 13, color: colors.onBrand },
+  repeatRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 6, marginTop: spacing.sm },
+  repeatLabel: { fontFamily: fonts.body, fontSize: 12, color: colors.muted },
+  repeatInput: { minWidth: 56, textAlign: "center", fontFamily: fonts.bodySemi, fontSize: 14, color: colors.onSurface, borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: 2 },
   dayInput: { width: 52, textAlign: "center", fontFamily: fonts.bodySemi, fontSize: 16, color: colors.onSurface, borderBottomWidth: 1, borderBottomColor: colors.borderStrong, paddingVertical: 4 },
   addRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm, paddingVertical: spacing.lg },
   addText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.brand },

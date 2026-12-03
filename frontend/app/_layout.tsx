@@ -48,7 +48,7 @@ function Gate() {
       return;
     }
     if (user.role === "superadmin") {
-      if (top !== "superadmin") router.replace("/superadmin");
+      if (top !== "super-admin") router.replace("/super-admin");
       return;
     }
     const status = user.tenant?.status || "active";

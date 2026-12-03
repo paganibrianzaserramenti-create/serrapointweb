@@ -3,7 +3,8 @@ import { api } from "./api";
 import { applyBrandColors } from "./theme";
 
 export type ProductType = { key: string; label: string; icon?: string; title?: string; usage: string[]; maintenance: string[]; maintenance_interval_months?: number };
-export type OrderPhase = { key: string; day: number; title: string; body: string; icon?: string };
+export type OrderPhase = { key: string; day: number; title: string; body: string; icon?: string; repeat_every_days?: number };
+export type RecurringMessage = { enabled: boolean; every_days: number; title: string; body: string };
 
 export type Brand = {
   company_name: string;
@@ -23,6 +24,7 @@ export type Brand = {
   gallery: string[];
   product_types: ProductType[];
   order_phases: OrderPhase[];
+  recurring_message: RecurringMessage;
   tenant?: { slug: string; name: string; status: string };
 };
 
@@ -40,6 +42,7 @@ export const DEFAULT_BRAND: Brand = {
   website: "",
   hours: "",
   notification_signature: "",
+  recurring_message: { enabled: false, every_days: 30, title: "Come va con i tuoi serramenti?", body: "" },
   whatsapp: "",
   gallery: [],
   order_phases: [],

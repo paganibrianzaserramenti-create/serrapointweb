@@ -77,7 +77,7 @@ export default function RegisterBusiness() {
           >
             <Text style={styles.eyebrow}>SerraPoint · Per serramentisti</Text>
             <Text style={styles.title}>Registra la tua azienda</Text>
-            <Text style={styles.sub}>Avrai un'app a tuo marchio per i tuoi clienti: assistenza, tracciamento ordini, offerte e promemoria. 14 giorni gratis, poi abbonamento mensile o annuale.</Text>
+            <Text style={styles.sub}>Avrai un'app a tuo marchio per i tuoi clienti: assistenza, tracciamento ordini, offerte e promemoria. 14 giorni gratis, poi un abbonamento semplice con addebito periodico.</Text>
 
             {field("company_name", "Nome azienda", "es. Rossi Serramenti", { autoComplete: "organization" })}
             {field("name", "Il tuo nome", "Nome e cognome", { autoComplete: "name" })}

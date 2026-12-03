@@ -14,15 +14,14 @@ export default function Billing() {
   const router = useRouter();
   const { user, refresh, logout } = useAuth();
   const t = user?.tenant;
-  const [interval, setInterval] = useState<"month" | "year">("month");
   const [busy, setBusy] = useState(false);
 
   const start = async () => {
     setBusy(true);
     try {
-      const r = await api.billingCheckout(interval);
+      const r = await api.billingCheckout();
       if (r.mock) {
-        router.push({ pathname: "/mock-checkout", params: { session_id: r.session_id, interval: r.interval, amount: String(r.amount_cents) } });
+        router.push({ pathname: "/mock-checkout", params: { session_id: r.session_id, amount: String(r.amount_cents), period: String(r.period_days) } });
         return;
       }
       if (Platform.OS === "web" && typeof window !== "undefined") window.location.assign(r.url);
@@ -69,8 +68,9 @@ export default function Billing() {
   if (!t) return null;
   const isPending = t.status === "pending";
   const trialEnd = t.trial_end ? new Date(t.trial_end).toLocaleDateString("it-IT") : null;
-  const price = interval === "month" ? t.monthly_cents : t.yearly_cents;
-  const saving = Math.max(0, t.monthly_cents * 12 - t.yearly_cents);
+  const price = t.amount_cents;
+  const period = t.period_days;
+  const periodLabel = period === 1 ? "ogni giorno" : `ogni ${period} giorni`;
   const demo = t.stripe_mode !== "live";
 
   return (
@@ -94,30 +94,13 @@ export default function Billing() {
 
         {(isPending || t.status === "blocked") && (
           <>
-            <View style={styles.toggle} testID="plan-toggle">
-              {(["month", "year"] as const).map((k) => (
-                <Pressable key={k} testID={`plan-${k}`} onPress={() => setInterval(k)} style={[styles.toggleBtn, interval === k && styles.toggleActive]}>
-                  <Text style={[styles.toggleText, interval === k && { color: colors.onBrand }]}>{k === "month" ? "Mensile" : "Annuale"}</Text>
-                  {k === "year" && saving > 0 ? (
-                    <View style={[styles.savePill, interval === k && { backgroundColor: colors.onBrand }]}>
-                      <Text style={[styles.savePillText, interval === k && { color: colors.brand }]}>-{Math.round((saving / (t.monthly_cents * 12)) * 100)}%</Text>
-                    </View>
-                  ) : null}
-                </Pressable>
-              ))}
-            </View>
-
             <View style={styles.planCard} testID="plan-card">
-              <Text style={styles.planLabel}>{interval === "month" ? "Piano Mensile" : "Piano Annuale"}</Text>
+              <Text style={styles.planLabel}>Abbonamento SerraPoint</Text>
               <View style={{ flexDirection: "row", alignItems: "flex-end", gap: 6 }}>
-                <Text style={styles.planPrice}>{eur(price)}</Text>
-                <Text style={styles.planPer}>{interval === "month" ? "/ mese" : "/ anno"}</Text>
+                <Text testID="plan-price" style={styles.planPrice}>{eur(price)}</Text>
+                <Text testID="plan-period" style={styles.planPer}>{periodLabel}</Text>
               </View>
-              {interval === "year" && saving > 0 ? (
-                <Text testID="plan-saving" style={styles.planBadge}>Risparmi {eur(saving)} rispetto al mensile</Text>
-              ) : (
-                <Text style={styles.planNote}>{saving > 0 ? `Con il piano annuale risparmi ${eur(saving)}` : "Addebito ogni mese, annulli quando vuoi"}</Text>
-              )}
+              <Text style={styles.planNote}>{isPending ? `14 giorni gratis, poi ${eur(price)} ${periodLabel}. Annulli quando vuoi.` : `Addebito ${periodLabel}, annulli quando vuoi.`}</Text>
               <View style={styles.features}>
                 {["App a tuo marchio per i clienti", "Tracking ordini e notifiche push", "Assistenza, offerte e referral", "QR e codice azienda dedicati"].map((f) => (
                   <View key={f} style={styles.featureRow}>
@@ -185,17 +168,10 @@ const styles = StyleSheet.create({
   eyebrow: { fontFamily: fonts.bodyMedium, fontSize: 11, letterSpacing: 2.5, textTransform: "uppercase", color: colors.muted },
   title: { fontFamily: fonts.display, fontSize: 32, color: colors.onSurface, marginTop: 4 },
   sub: { fontFamily: fonts.body, fontSize: 14, lineHeight: 21, color: colors.muted, marginTop: spacing.sm },
-  toggle: { flexDirection: "row", marginTop: spacing.xxl, padding: 4, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border },
-  toggleBtn: { flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 6, minHeight: 44 },
-  toggleActive: { backgroundColor: colors.brand },
-  toggleText: { fontFamily: fonts.bodySemi, fontSize: 13, letterSpacing: 0.5, color: colors.onSurface },
-  savePill: { paddingHorizontal: 6, paddingVertical: 2, backgroundColor: colors.brand },
-  savePillText: { fontFamily: fonts.bodySemi, fontSize: 10, color: colors.onBrand },
   planCard: { marginTop: spacing.lg, padding: spacing.xl, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surfaceSecondary },
   planLabel: { fontFamily: fonts.bodyMedium, fontSize: 11, letterSpacing: 1.5, textTransform: "uppercase", color: colors.muted },
   planPrice: { fontFamily: fonts.display, fontSize: 40, color: colors.onSurface, marginTop: spacing.sm },
   planPer: { fontFamily: fonts.body, fontSize: 14, color: colors.muted, paddingBottom: 8 },
-  planBadge: { fontFamily: fonts.bodySemi, fontSize: 13, color: colors.success, marginTop: spacing.sm },
   planNote: { fontFamily: fonts.body, fontSize: 13, color: colors.muted, marginTop: spacing.sm },
   features: { marginTop: spacing.lg, gap: spacing.sm },
   featureRow: { flexDirection: "row", alignItems: "center", gap: spacing.sm },

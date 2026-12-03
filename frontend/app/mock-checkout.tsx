@@ -13,11 +13,12 @@ import { eur } from "@/src/utils/money";
 export default function MockCheckout() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { session_id, interval: intervalParam, amount } = useLocalSearchParams<{ session_id?: string; interval?: string; amount?: string }>();
+  const { session_id, amount, period: periodParam } = useLocalSearchParams<{ session_id?: string; amount?: string; period?: string }>();
   const { user, loading } = useAuth();
   const t = user?.tenant;
-  const interval = intervalParam === "year" ? "year" : t?.billing_interval === "year" ? "year" : "month";
-  const price = amount ? parseInt(amount, 10) : interval === "year" ? t?.yearly_cents || 0 : t?.monthly_cents || 0;
+  const price = amount ? parseInt(amount, 10) : t?.amount_cents || 0;
+  const period = periodParam ? parseInt(periodParam, 10) : t?.period_days || 15;
+  const periodLabel = period === 1 ? "ogni giorno" : `ogni ${period} giorni`;
   const trial = !t?.has_subscription && t?.status === "pending";
   const [card, setCard] = useState("4242 4242 4242 4242");
   const [exp, setExp] = useState("12/30");
@@ -71,9 +72,9 @@ export default function MockCheckout() {
         </View>
 
         <Text style={styles.merchant}>SerraPoint</Text>
-        <Text style={styles.subLabel}>Abbonamento app {t.name} ({interval === "year" ? "annuale" : "mensile"})</Text>
-        <Text testID="mock-amount" style={styles.amount}>{eur(price)} <Text style={styles.per}>/ {interval === "year" ? "anno" : "mese"}</Text></Text>
-        {trial ? <Text testID="mock-trial" style={styles.trial}>14 giorni gratis, poi {eur(price)} {interval === "year" ? "all'anno" : "al mese"}. Annulli quando vuoi.</Text> : null}
+        <Text style={styles.subLabel}>Abbonamento app {t.name} ({periodLabel})</Text>
+        <Text testID="mock-amount" style={styles.amount}>{eur(price)} <Text style={styles.per}>{periodLabel}</Text></Text>
+        {trial ? <Text testID="mock-trial" style={styles.trial}>14 giorni gratis, poi {eur(price)} {periodLabel}. Annulli quando vuoi.</Text> : null}
 
         <View style={styles.form}>
           <Text style={styles.label}>Email</Text>
