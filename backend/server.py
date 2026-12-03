@@ -736,6 +736,19 @@ async def tenant_qr(slug: str):
                     headers={"Content-Disposition": f'inline; filename="qr-{t["slug"]}.png"', "Cache-Control": "public, max-age=3600"})
 
 
+@api.get("/downloads/{filename}")
+async def download_package(filename: str):
+    """Pacchetti generati dall'agente (zip frontend/web) scaricabili dal browser. Nome file con token casuale."""
+    from fastapi.responses import FileResponse
+    safe = Path(filename).name
+    if not safe.endswith(".zip") or safe != filename:
+        raise HTTPException(404, "File non trovato")
+    path = Path(__file__).resolve().parent.parent / "downloads" / safe
+    if not path.is_file():
+        raise HTTPException(404, "File non trovato")
+    return FileResponse(str(path), media_type="application/zip", filename=safe)
+
+
 @api.post("/t/{slug}/hit", status_code=201)
 async def tenant_hit(slug: str, payload: TenantHitIn):
     """Telemetria anonima: apertura da QR/link, installazione (primo avvio per dispositivo), apertura app."""
