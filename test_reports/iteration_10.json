@@ -1,0 +1,30 @@
+{
+  "summary": "Frontend-only check of the web focus bug fix on /register-business. FIXED: on web, all 5 fields (biz-company_name, biz-name, biz-email, biz-phone, biz-password) became document.activeElement and kept the full typed text (10+ chars). Tested at 390x844 (mouse click), 1920x1080, and an iPhone-UA context with hasTouch/isMobile using real tap(). Clicking or tapping labels, the title or empty areas between fields did not stop the next field from focusing. Submitting a new company went to /billing with the demo banner and 'Inizia 14 giorni gratis'. Regression: welcome-code, login-email and login-password focus and type normally. Blocked flow on a freshly created tenant: billing-start -> mock-pay -> 'Abbonamento attivo!' -> sim-failed -> 'Abbonamento non attivo' -> login lands on /blocked 'Accesso sospeso' -> blocked-pay -> 'Regolarizza il pagamento' -> mock-pay -> active, home tabs reachable. No pageerror on /register-business load. No deprecated Expo packages in the files reviewed.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [
+      {"flow": "Gate redirect for non-active tenant", "issue": "Before the Gate redirects to /blocked, (tabs) mounts for a moment. Its queries fire /api/notifications, /api/services/requests and /api/orders, which return 402 (blocked tenant) or 401 (no user on welcome/register). A dev-only 'ROUTE_NAMES_CHANGED was not handled by any navigator' toast also appears on /blocked. Only console noise, no effect on what the user can do.", "affected_testIDs": ["blocked-title"]}
+    ],
+    "design_issues": [
+      {"screen": "register-business (web)", "issues": ["A focused TextInput shows the browser's default black rectangular outline, which clashes with the underline-only input style. Consider outlineStyle:'none' on web plus a brand-colored underline on focus."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/test_reports/iteration_10.json"],
+  "action_items": [
+    "Optional: gate (tabs) data queries on user and tenant.status==='active' (or render nothing until the Gate decides) to avoid 401/402 noise and the ROUTE_NAMES_CHANGED dev warning.",
+    "Optional: give web TextInputs a custom focus style instead of the default outline.",
+    "Note: after sim-failed the user stays on /billing (shown as 'Abbonamento non attivo') because /billing is whitelisted in billingRoutes. /blocked is enforced when the user goes to any other route or logs in. This is by design, not a bug."
+  ],
+  "critical_code_review_comments": [
+    "register-business.tsx: wrapping in View on web and TouchableWithoutFeedback+Keyboard.dismiss only on native is correct. No other Keyboard.dismiss or TouchableWithoutFeedback wrappers exist in app/ or src/.",
+    "register-business.tsx: KeyboardAvoidingView behavior='height' on Android/web; fine for web, verify on Android Expo Go."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "N/A (not requested)", "frontend": "100%"},
+  "seed_data_creation": "Created via UI (not deleted, no delete endpoint used): tenant 'TEST_Focus Desk 1796339040' (admin test_focus_1796339040@example.com / Password12345, status pending) and tenant 'TEST_Flow 1796339066' slug test-flow-1796339066 (admin test_flow_1796339066@example.com / Password12345, status active after mock re-pay). Brianza data untouched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Use /login?tenant=<slug> to set the tenant on web. On non-active tenants the Gate allows blocked/billing/billing-return/mock-checkout. Every other route redirects to /blocked. Stripe is MOCK (in-app /mock-checkout)."
+}

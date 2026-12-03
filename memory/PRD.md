@@ -116,3 +116,7 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - `yarn build:web` (frontend) → `dist/` con backend di produzione `https://window-care-app.emergent.host` (override con `EXPO_PUBLIC_BACKEND_URL`). Verificato: nessun riferimento all'URL di anteprima nel bundle.
 - `frontend/vercel.json` e `frontend/netlify.toml` (SPA rewrite, header sw/manifest/cache). Guida passo-passo in `/app/WEB_DEPLOY.md` (GitHub → Vercel → dominio serrapoint.it → `PUBLIC_APP_URL=https://serrapoint.it` nei Secrets Emergent + redeploy).
 - CORS backend già `*`: nessuna modifica. Emergent non ospita la web build per app Expo (conferma supporto).
+
+## Iterazione 14 — Fix focus input su web (register-business)
+- Bug utente: su web (app.serrapoint.it/register-business) i campi non prendevano il focus. Causa: `TouchableWithoutFeedback onPress={Keyboard.dismiss}` — su react-native-web `Keyboard.dismiss()` fa blur dell'elemento attivo a ogni tap. Fix: wrapper solo su iOS/Android, `View` su web. Verificato dal test agent (iteration_10): focus/digitazione OK su mobile, desktop e touch iPhone simulato; registrazione, login, welcome e flusso /blocked invariati.
+- GitHub: push eseguito su https://github.com/paganibrianzaserramenti-create/serrapointweb (main) con token utente (consigliato eliminarlo).

@@ -55,9 +55,14 @@ export default function RegisterBusiness() {
     </View>
   );
 
+  // Su web il tap-per-chiudere-tastiera non serve e Keyboard.dismiss() toglierebbe il focus agli input:
+  // il wrapper si applica solo su iOS/Android (Expo Go e build native).
+  const DismissWrapper = Platform.OS === "web" ? View : TouchableWithoutFeedback;
+  const dismissProps = Platform.OS === "web" ? { style: { flex: 1 } } : { onPress: Keyboard.dismiss, accessible: false };
+
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.surface }} behavior={Platform.OS === "ios" ? "padding" : "height"}>
-      <TouchableWithoutFeedback onPress={Keyboard.dismiss} accessible={false}>
+      <DismissWrapper {...(dismissProps as any)}>
         <View style={{ flex: 1 }}>
           <View style={[styles.header, { paddingTop: insets.top + spacing.sm }]}>
             <Pressable testID="biz-back" onPress={() => router.back()} style={{ padding: spacing.sm }}>
@@ -85,7 +90,7 @@ export default function RegisterBusiness() {
             <Text style={styles.hint}>Dopo la registrazione potrai attivare la prova gratuita e personalizzare logo, colori e contatti.</Text>
           </ScrollView>
         </View>
-      </TouchableWithoutFeedback>
+      </DismissWrapper>
     </KeyboardAvoidingView>
   );
 }
