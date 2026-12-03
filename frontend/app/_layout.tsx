@@ -3,7 +3,7 @@ import { Stack, useRouter, useSegments } from "expo-router";
 import { LogBox, View, ActivityIndicator, Platform, Linking } from "react-native";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import * as Font from "expo-font";
 import * as SplashScreen from "expo-splash-screen";
 
@@ -26,6 +26,13 @@ try {
 } catch {}
 
 SplashScreen.preventAutoHideAsync().catch(() => {});
+
+function WebSafeKeyboardProvider({ children }: { children: ReactNode }) {
+  if (Platform.OS === "web") {
+    return <>{children}</>;
+  }
+  return <KeyboardProvider>{children}</KeyboardProvider>;
+}
 
 function Gate() {
   const { user, loading } = useAuth();
@@ -145,13 +152,13 @@ export default function RootLayout() {
     <ErrorBoundary>
       <SafeAreaProvider>
         <QueryClientProvider client={queryClient}>
-          <KeyboardProvider>
+          <WebSafeKeyboardProvider>
             <BrandProvider initial={brand}>
               <AuthProvider>
                 <Gate />
               </AuthProvider>
             </BrandProvider>
-          </KeyboardProvider>
+          </WebSafeKeyboardProvider>
         </QueryClientProvider>
       </SafeAreaProvider>
     </ErrorBoundary>
