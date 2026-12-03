@@ -1,0 +1,32 @@
+# SerraPoint — web PWA su Netlify (cartella "frontend" come base directory)
+[build]
+  base = "frontend"
+  command = "yarn build:web"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
+  # Backend di produzione su Emergent (modificare se cambia)
+  EXPO_PUBLIC_BACKEND_URL = "https://window-care-app.emergent.host"
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+    Service-Worker-Allowed = "/"
+
+[[headers]]
+  for = "/manifest.webmanifest"
+  [headers.values]
+    Content-Type = "application/manifest+json"
+
+[[headers]]
+  for = "/_expo/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"
+
+# SPA: tutte le rotte servono index.html (expo-router gestisce la navigazione lato client)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

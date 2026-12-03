@@ -9,7 +9,8 @@
     "android": "expo start --android",
     "ios": "expo start --ios",
     "web": "expo start --web",
-    "lint": "expo lint"
+    "lint": "expo lint",
+    "build:web": "EXPO_PUBLIC_BACKEND_URL=${EXPO_PUBLIC_BACKEND_URL:-https://window-care-app.emergent.host} expo export --platform web --output-dir dist"
   },
   "dependencies": {
     "@expo/metro-runtime": "~58.0.16",

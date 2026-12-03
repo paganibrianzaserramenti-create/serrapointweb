@@ -111,3 +111,8 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - Fasi tracciamento (messaggi automatici): aggiornamenti di stato funzionali (niente caratteri persi), campo "giorno" editabile liberamente (svuota/riscrivi, selezione al focus), contatore 0/600 sul messaggio, toast "Impostazioni salvate ✓" al salvataggio (al posto dell'alert). Persistenza backend verificata via API (PUT → GET dopo reload).
 - PWA: `public/index.html` (template web con manifest, theme-color, meta Apple `apple-mobile-web-app-capable/status-bar-style/title`, apple-touch-icon, registrazione `sw.js`), `public/manifest.webmanifest` (name SerraPoint, display standalone, colori, icone 192/512 + maskable), icone generate in `public/icons/`, `app.json → web` con name/display/themeColor. `expo export --platform web` OK (dist verificato). Banner "Installa SerraPoint sul tuo telefono" (solo web, non in standalone, chiudibile con memoria) nella schermata login.
 - URL web: https://window-care-app.preview.emergentagent.com (anteprima); in produzione l'URL di Publish.
+
+## Iterazione 13 — Pacchetto web PWA per hosting esterno (serrapoint.it)
+- `yarn build:web` (frontend) → `dist/` con backend di produzione `https://window-care-app.emergent.host` (override con `EXPO_PUBLIC_BACKEND_URL`). Verificato: nessun riferimento all'URL di anteprima nel bundle.
+- `frontend/vercel.json` e `frontend/netlify.toml` (SPA rewrite, header sw/manifest/cache). Guida passo-passo in `/app/WEB_DEPLOY.md` (GitHub → Vercel → dominio serrapoint.it → `PUBLIC_APP_URL=https://serrapoint.it` nei Secrets Emergent + redeploy).
+- CORS backend già `*`: nessuna modifica. Emergent non ospita la web build per app Expo (conferma supporto).
