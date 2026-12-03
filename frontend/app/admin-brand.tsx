@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, KeyboardAvoidingView, Platform, Alert, ActivityIndicator, Switch, Linking } from "react-native";
+import { View, Text, StyleSheet, ScrollView, Pressable, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator, Switch, Linking } from "react-native";
+import { showAlert } from "@/src/utils/alert";
 import { useRouter } from "expo-router";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
@@ -82,9 +83,9 @@ function EmailSettingsSection() {
       qc.setQueryData(["emailSettings"], r);
       setEdits({});
       setPassword("");
-      Alert.alert("Email salvate", "Le impostazioni email sono state aggiornate.");
+      showAlert("Email salvate", "Le impostazioni email sono state aggiornate.");
     } catch (e: any) {
-      Alert.alert("Salvataggio non riuscito", e.message);
+      showAlert("Salvataggio non riuscito", e.message);
     } finally {
       setSaving(false);
     }
@@ -94,9 +95,9 @@ function EmailSettingsSection() {
     setTesting(true);
     try {
       const r = await api.testEmailSettings();
-      Alert.alert("Email di prova inviata", `Controlla la casella ${r.to}.`);
+      showAlert("Email di prova inviata", `Controlla la casella ${r.to}.`);
     } catch (e: any) {
-      Alert.alert("Invio non riuscito", e.message);
+      showAlert("Invio non riuscito", e.message);
     } finally {
       setTesting(false);
     }
@@ -161,7 +162,7 @@ function ImageField({ label, url, kind, onUploaded, compact }: { label: string; 
     let perm = await ImagePicker.getMediaLibraryPermissionsAsync();
     if (!perm.granted && perm.canAskAgain) perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!perm.granted) {
-      Alert.alert("Galleria non disponibile", "Abilita l'accesso alle foto dalle impostazioni per caricare il logo.", [
+      showAlert("Galleria non disponibile", "Abilita l'accesso alle foto dalle impostazioni per caricare il logo.", [
         { text: "Annulla", style: "cancel" }, { text: "Apri Impostazioni", onPress: () => Linking.openSettings() },
       ]);
       return;
@@ -173,7 +174,7 @@ function ImageField({ label, url, kind, onUploaded, compact }: { label: string; 
       const b = await api.uploadBrandImage({ image_base64: res.assets[0].base64, kind, mime_type: res.assets[0].mimeType || "image/jpeg" });
       onUploaded(b);
     } catch (e: any) {
-      Alert.alert("Caricamento non riuscito", e.message);
+      showAlert("Caricamento non riuscito", e.message);
     } finally {
       setBusy(false);
     }
@@ -249,12 +250,12 @@ export default function AdminBrand() {
   const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
   const save = async () => {
-    if (!form.company_name.trim()) return Alert.alert("Manca il nome", "Inserisci il nome dell'azienda.");
-    if (!HEX.test(form.primary_color) || !HEX.test(form.dark_color)) return Alert.alert("Colore non valido", "Usa il formato #RRGGBB.");
+    if (!form.company_name.trim()) return showAlert("Manca il nome", "Inserisci il nome dell'azienda.");
+    if (!HEX.test(form.primary_color) || !HEX.test(form.dark_color)) return showAlert("Colore non valido", "Usa il formato #RRGGBB.");
     const types = form.product_types.map((t) => ({ ...t, key: t.key || slug(t.label), title: t.title || t.label })).filter((t) => t.label.trim());
-    if (!types.length) return Alert.alert("Prodotti", "Serve almeno un tipo di prodotto.");
-    if (form.order_phases.some((p) => !p.title.trim() || !p.body.trim())) return Alert.alert("Fasi ordine", "Ogni fase deve avere titolo e messaggio.");
-    if (form.order_phases.length && Math.min(...form.order_phases.map((p) => p.day)) !== 0) return Alert.alert("Fasi ordine", "La prima fase deve iniziare al giorno 0.");
+    if (!types.length) return showAlert("Prodotti", "Serve almeno un tipo di prodotto.");
+    if (form.order_phases.some((p) => !p.title.trim() || !p.body.trim())) return showAlert("Fasi ordine", "Ogni fase deve avere titolo e messaggio.");
+    if (form.order_phases.length && Math.min(...form.order_phases.map((p) => p.day)) !== 0) return showAlert("Fasi ordine", "La prima fase deve iniziare al giorno 0.");
     setSaving(true);
     try {
       const { logo_url, hero_image_url, ...rest } = form as any;
@@ -277,14 +278,14 @@ export default function AdminBrand() {
         return;
       }
     } catch (e: any) {
-      Alert.alert("Errore", e.message);
+      showAlert("Errore", e.message);
     } finally {
       setSaving(false);
     }
   };
 
   const connect = async () => {
-    if (!token.trim()) return Alert.alert("Token mancante", "Incolla il token utente Meta (Graph API Explorer o Facebook Login for Business).");
+    if (!token.trim()) return showAlert("Token mancante", "Incolla il token utente Meta (Graph API Explorer o Facebook Login for Business).");
     setConnecting(true);
     try {
       const r = await api.socialConnect({ user_token: token.trim() });
@@ -292,9 +293,9 @@ export default function AdminBrand() {
       setSocialForm(r);
       refetchSocial();
       qc.invalidateQueries({ queryKey: ["socialPosts"] });
-      Alert.alert("Social collegati", `Pagina: ${r.page_name || r.meta_page_id}${r.meta_ig_user_id ? "\nInstagram Business collegato" : "\nNessun account Instagram Business trovato sulla pagina"}${r.last_error ? `\nAttenzione: ${r.last_error}` : ""}`);
+      showAlert("Social collegati", `Pagina: ${r.page_name || r.meta_page_id}${r.meta_ig_user_id ? "\nInstagram Business collegato" : "\nNessun account Instagram Business trovato sulla pagina"}${r.last_error ? `\nAttenzione: ${r.last_error}` : ""}`);
     } catch (e: any) {
-      Alert.alert("Connessione non riuscita", e.message);
+      showAlert("Connessione non riuscita", e.message);
     } finally {
       setConnecting(false);
     }
@@ -304,9 +305,9 @@ export default function AdminBrand() {
     try {
       const r = await api.socialTest();
       qc.invalidateQueries({ queryKey: ["socialPosts"] });
-      Alert.alert("Connessione OK", `${r.count} post recuperati.`);
+      showAlert("Connessione OK", `${r.count} post recuperati.`);
     } catch (e: any) {
-      Alert.alert("Verifica fallita", e.message);
+      showAlert("Verifica fallita", e.message);
     }
   };
 
@@ -422,7 +423,7 @@ export default function AdminBrand() {
           </View>
         </Section>
 
-        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase, senza limiti di durata (i giorni sono riferiti a un percorso base di 90 giorni e si adattano in proporzione alla durata reale dell'ordine). Con 'Ripeti ogni' il messaggio si rinvia periodicamente finché l'ordine è in corso.">
+        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase, senza limiti di durata (i giorni fino a 90 si adattano in proporzione alla durata reale dell'ordine, quelli oltre 90 sono assoluti). Con 'Ripeti ogni' il messaggio si rinvia periodicamente finché l'ordine è in corso.">
           {[...form.order_phases].sort((a, b) => a.day - b.day).map((p) => {
             // Aggiornamento funzionale: nessuna perdita di caratteri digitando velocemente
             const setPhase = (patch: Partial<OrderPhase>) => setForm((f) => ({ ...f, order_phases: f.order_phases.map((x) => (x.key === p.key ? { ...x, ...patch } : x)) }));

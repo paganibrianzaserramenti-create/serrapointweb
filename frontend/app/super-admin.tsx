@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Alert, Linking, Modal, ActivityIndicator, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Linking, Modal, ActivityIndicator, RefreshControl } from "react-native";
+import { showAlert } from "@/src/utils/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { Image } from "expo-image";
@@ -45,9 +46,9 @@ export default function SuperAdmin() {
     qc.invalidateQueries({ queryKey: ["platformSettings"] });
     qc.invalidateQueries({ queryKey: ["platformStats"] });
   };
-  const patch = useMutation({ mutationFn: ({ id, body }: any) => api.platformPatchTenant(id, body), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
-  const saveSettings = useMutation({ mutationFn: (b: any) => api.platformUpdateSettings(b), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
-  const simulate = useMutation({ mutationFn: ({ id, event }: any) => api.platformSimulate(id, event), onSuccess: invalidate, onError: (e: any) => Alert.alert("Errore", e.message) });
+  const patch = useMutation({ mutationFn: ({ id, body }: any) => api.platformPatchTenant(id, body), onSuccess: invalidate, onError: (e: any) => showAlert("Errore", e.message) });
+  const saveSettings = useMutation({ mutationFn: (b: any) => api.platformUpdateSettings(b), onSuccess: invalidate, onError: (e: any) => showAlert("Errore", e.message) });
+  const simulate = useMutation({ mutationFn: ({ id, event }: any) => api.platformSimulate(id, event), onSuccess: invalidate, onError: (e: any) => showAlert("Errore", e.message) });
   const demo = settings.data?.stripe_mode && settings.data.stripe_mode !== "live";
 
   const openFee = (target: any) => {
@@ -64,8 +65,8 @@ export default function SuperAdmin() {
   const saveFee = () => {
     const a = toCents(amount);
     const d = parseInt(period.replace(/\D/g, ""), 10);
-    if (!(a > 0)) return Alert.alert("Importo non valido", "Inserisci un importo in euro maggiore di zero.");
-    if (!(d >= 1)) return Alert.alert("Frequenza non valida", "Inserisci ogni quanti giorni addebitare (minimo 1).");
+    if (!(a > 0)) return showAlert("Importo non valido", "Inserisci un importo in euro maggiore di zero.");
+    if (!(d >= 1)) return showAlert("Frequenza non valida", "Inserisci ogni quanti giorni addebitare (minimo 1).");
     if (feeTarget.global) saveSettings.mutate({ default_amount_cents: a, default_period_days: d });
     else patch.mutate({ id: feeTarget.id, body: { amount_cents: a, period_days: d } });
     setFeeTarget(null);
@@ -84,7 +85,7 @@ export default function SuperAdmin() {
       auto: ["Tornare allo stato automatico?", `Lo stato di ${t.name} seguirà di nuovo l'abbonamento Stripe.`],
     };
     const [title, msg] = labels[k];
-    Alert.alert(title, msg, [
+    showAlert(title, msg, [
       { text: "Annulla", style: "cancel" },
       { text: "Conferma", style: k === "paused" ? "destructive" : "default", onPress: () => patch.mutate({ id: t.id, body: { admin_status: k } }) },
     ]);

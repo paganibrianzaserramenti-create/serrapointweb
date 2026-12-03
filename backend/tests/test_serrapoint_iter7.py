@@ -66,6 +66,7 @@ def pending_tenant(session):
 
 # ------------------- Platform tenants list new fields -------------------
 class TestPlatformTenantsFields:
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
     def test_list_has_new_fields(self, session, super_token, pending_tenant):
         r = session.get(f"{API}/platform/tenants",
                         headers={"Authorization": f"Bearer {super_token}"})
@@ -145,6 +146,7 @@ class TestBillingExemptToggle:
 
 # ------------------- Stripe checkout month/year -> tenants/me billing_interval ---
 class TestBillingCheckoutInterval:
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
     def test_checkout_month_updates_interval(self, session, pending_tenant):
         r = session.post(f"{API}/billing/checkout",
                          headers={"Authorization": f"Bearer {pending_tenant['token']}"},
@@ -163,6 +165,8 @@ class TestBillingCheckoutInterval:
                          headers={"Authorization": f"Bearer {pending_tenant['token']}"})
         assert me.status_code == 200
         assert me.json().get("billing_interval") == "month"
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_checkout_year_updates_interval(self, session, pending_tenant):
         r = session.post(f"{API}/billing/checkout",

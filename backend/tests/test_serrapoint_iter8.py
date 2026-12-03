@@ -98,8 +98,9 @@ class TestMockCheckoutFlow:
         data = r.json()
         assert data.get("mock") is True
         assert data.get("test_mode") is True
-        assert data.get("interval") == "year"
-        assert data.get("amount_cents") == 500000
+        # iter11: single plan "importo ogni N giorni" (default 187 € / 15 gg)
+        assert data.get("amount_cents") == 18700
+        assert data.get("period_days") == 15
         assert data.get("trial_days") == 14
         sid = data.get("session_id")
         assert sid and sid.startswith("mock_cs_")
@@ -134,7 +135,7 @@ class TestMockCheckoutFlow:
         assert j["status"] == "active"
         assert j["billing_status"] == "trialing"
         assert j["has_subscription"] is True
-        assert j["billing_interval"] == "year"
+        assert j["period_days"] == 15  # iter11 model
         # trial_end ~ 14 days from now
         trial_end = datetime.fromisoformat(j["trial_end"].replace("Z", "+00:00"))
         delta_days = (trial_end - datetime.now(timezone.utc)).days
@@ -161,6 +162,8 @@ class TestSimulate:
         r2 = session.get(f"{API}/products", headers=h)
         assert r2.status_code == 402, r2.text
         assert "tenant_blocked" in r2.text
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_paid_reactivates_year_period(self, session, new_tenant):
         h = _admin_headers(new_tenant["token"], new_tenant["slug"])
@@ -223,6 +226,8 @@ class TestSuperadmin:
             assert set(["month", "label", "tenants", "clients"]).issubset(m.keys())
         assert j["arr_cents"] == j["mrr_cents"] * 12
         assert isinstance(j["plans"], dict)
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_mrr_reflects_active_paying_tenant(self, session, super_token, new_tenant):
         # tenant is currently active with yearly plan (500000 cents/year -> 41666 MRR)

@@ -120,3 +120,10 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 ## Iterazione 14 — Fix focus input su web (register-business)
 - Bug utente: su web (app.serrapoint.it/register-business) i campi non prendevano il focus. Causa: `TouchableWithoutFeedback onPress={Keyboard.dismiss}` — su react-native-web `Keyboard.dismiss()` fa blur dell'elemento attivo a ogni tap. Fix: wrapper solo su iOS/Android, `View` su web. Verificato dal test agent (iteration_10): focus/digitazione OK su mobile, desktop e touch iPhone simulato; registrazione, login, welcome e flusso /blocked invariati.
 - GitHub: push eseguito su https://github.com/paganibrianzaserramenti-create/serrapointweb (main) con token utente (consigliato eliminarlo).
+
+## Iterazione 15 — Tariffa 187 € ogni 15 giorni, /super-admin, messaggi automatici senza limiti
+- Modello prezzi: `default_amount_cents` (18700) + `default_period_days` (15) in platform_settings (migrazione automatica), override per azienda `amount_cents`/`period_days`; Stripe `recurring {interval: day, interval_count: N}`; MRR = importo×30/periodo. Rimossi mensile/annuale ovunque (billing, mock-checkout, super admin, stats).
+- Pannello Super Admin su **/super-admin** (solo ruolo superadmin; /superadmin reindirizza). Campi Importo (€) e Frequenza (giorni) con preset 100/187/250/500.
+- Messaggi automatici: nessun tetto su giorno fase / durata ordine; `repeat_every_days` per fase (ripete finché l'ordine è in corso); `recurring_message` per azienda (ogni N giorni dopo la consegna, indefinito). Giorni fase ≤90 scalano con la durata, >90 assoluti.
+- Fix post-test: errori 422 leggibili in api.ts; `showAlert` (web usa window.alert/confirm) in super-admin e admin-brand.
+- Test: iteration_11 backend 12/12 nuovi (+64 pass, 11 skip obsoleti), frontend 7/7 flussi.

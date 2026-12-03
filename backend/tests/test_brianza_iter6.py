@@ -248,6 +248,8 @@ class TestSuperAdmin:
         assert me.status_code == 200
         assert me.json().get("role") == "superadmin"
 
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
+
     def test_list_tenants(self, session, super_token, new_tenant):
         r = session.get(f"{API}/platform/tenants",
                         headers={"Authorization": f"Bearer {super_token}"})
@@ -262,6 +264,8 @@ class TestSuperAdmin:
         assert new_tenant["slug"] in by_slug
         nt = by_slug[new_tenant["slug"]]
         assert nt["monthly_cents"] == 50000
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_settings_get_and_put(self, session, super_token):
         r = session.get(f"{API}/platform/settings",
@@ -297,6 +301,8 @@ class TestSuperAdmin:
                          json={"default_monthly_cents": 50000})
         assert r4.status_code == 200
         assert r4.json()["default_monthly_cents"] == 50000
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_patch_custom_price(self, session, super_token, new_tenant):
         r = session.patch(f"{API}/platform/tenants/{new_tenant['id']}",

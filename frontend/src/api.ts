@@ -124,7 +124,11 @@ export async function apiFetch(path: string, init: RequestInit = {}, retry = tru
     let msg = `Errore ${res.status}`;
     try {
       const j = await res.json();
-      msg = j.detail || msg;
+      const d = j.detail;
+      // Errori di validazione (422): FastAPI restituisce una lista → testo leggibile
+      if (Array.isArray(d)) msg = d.map((e: any) => `${(e.loc || []).slice(1).join(".") || "campo"}: ${e.msg}`).join("\n");
+      else if (typeof d === "string") msg = d;
+      else if (d && typeof d === "object") msg = d.message || d.error || JSON.stringify(d);
     } catch {}
     throw new Error(msg);
   }

@@ -2258,7 +2258,9 @@ async def order_view(o: dict) -> dict:
     phases = []
     current_idx = 0
     for i, p in enumerate(brand_phases(brand)):
-        d = round(p["day"] * dur / 90)
+        # Giorni entro il percorso base (≤ 90) scalano in proporzione alla durata reale; giorni oltre 90 sono assoluti,
+        # così una fase impostata a 400 giorni arriva davvero al giorno 400 (nessun tetto).
+        d = round(p["day"] * dur / 90) if p["day"] <= 90 else p["day"]
         reached = completed or elapsed >= d
         if reached:
             current_idx = i

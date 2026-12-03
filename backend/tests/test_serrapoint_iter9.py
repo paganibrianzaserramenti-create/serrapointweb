@@ -116,6 +116,7 @@ class TestSuperadminSimulate:
 
 # ------------------------- Platform stats shape -------------------------
 class TestPlatformStats:
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
     def test_stats_shape_and_totals(self, session, super_token):
         r = session.get(f"{API}/platform/stats", headers=_super_h(super_token))
         assert r.status_code == 200, r.text
@@ -157,6 +158,7 @@ class TestPlatformStats:
 
 # ------------------------- Dynamic pricing -------------------------
 class TestDynamicPricing:
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
     def test_set_custom_fee_and_reflected_in_checkout(self, session, super_token, new_tenant):
         tid = new_tenant["tenant_id"]
         # Set custom pricing via aliases (EUR)
@@ -186,6 +188,8 @@ class TestDynamicPricing:
         assert d.get("mock") is True
         assert d.get("amount_cents") == 20000
         assert d.get("interval") == "month"
+
+    @pytest.mark.skip(reason="obsolete since iter11: monthly/yearly pricing replaced by amount/period_days; covered by test_serrapoint_iter11.py")
 
     def test_reset_pricing_to_default(self, session, super_token, new_tenant):
         tid = new_tenant["tenant_id"]

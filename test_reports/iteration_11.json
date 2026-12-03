@@ -1,0 +1,52 @@
+{
+  "summary": "Iteration 11 tested: new single-plan pricing (amount + frequency in days, 187 € / 15 gg default), per-tenant override, mock billing with period_days, MRR = amount*30/period, brand order_phases repeat_every_days (no 365 cap), recurring post-delivery message (no cap), uncapped order duration and generation of repeat/follow-up messages. Backend: 12/12 new pytest pass (test_serrapoint_iter11.py). Frontend: /super-admin (and /superadmin redirect), global fee and per-tenant fee sheets, billing + mock checkout for a newly registered business, admin-brand phase day 400 / repeat / recurring section with persistence after reload, admin-order-new presets incl. 180 + custom 400: all working. A few minor issues remain (422 error display, validation gaps, legacy keys). No deprecated Expo packages detected.",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "GET/PUT /api/platform/settings", "issue": "Response still contains legacy keys default_monthly_cents=50000 / default_yearly_cents=500000. The migration in get_settings() adds the new keys but never $unset the old ones."},
+      {"endpoint": "sync_order_messages (repeat_every_days)", "issue": "A phase with repeat_every_days keeps sending repeats as long as the order is in_corso, even after later phases are reached and after estimated_date (e.g. 'Ordine confermato' every 10 days during installation). Check that this is intended. It may need to stop when the next phase is reached."},
+      {"endpoint": "order_view phase day scaling", "issue": "Phase day is scaled with round(day*duration/90). A phase set to day 400 on a 400-day order becomes day 1778, which is far after estimated_date, so the phase is never reached before completion. The UI subtitle explains the 90-day basis, but values above 90 are confusing."}
+    ]
+  },
+  "frontend_issues": {
+    "ui_bugs": [
+      {"component": "src/api.ts error handling", "issue": "On a 422 response, j.detail is an array (Pydantic). new Error(array) shows '[object Object]'. Examples: brand save with recurring-every empty (every_days 0), tenant fee period above 365, order duration 0.", "testID": "brand-save / fee-save / order-submit", "priority": "MEDIUM"},
+      {"component": "Alert.alert on web", "issue": "react-native-web Alert.alert does nothing. On the web preview, save errors and validation messages in super-admin (fee validation) and admin-brand (save error) are silent. Verified: clearing recurring-every and saving gives no toast and no visible error.", "testID": "brand-save", "priority": "MEDIUM"},
+      {"component": "admin-order-new duration-custom", "issue": "Clearing the input forces the value to '0' (cannot be empty). There is no client-side check for duration >= 1, so 0 is sent and the backend returns 422.", "testID": "order-duration-custom", "priority": "LOW"},
+      {"component": "admin-order-new submit", "issue": "router.back() is used after create. When the page is opened directly (no history) the user stays on the form even though the order was created. Use canGoBack() ? back() : replace('/admin').", "testID": "order-submit", "priority": "LOW"}
+    ],
+    "integration_issues": [
+      {"flow": "superadmin login", "issue": "Right after login the client (tabs) mount briefly and call /api/services/requests, /api/orders and /api/notifications, which return 401. A dev warning ROUTE_NAMES_CHANGED appears as a red toast before the redirect to /super-admin.", "affected_testIDs": ["login-submit"]}
+    ],
+    "design_issues": [
+      {"screen": "admin-brand", "issues": ["recurring-every / brand-phase-repeat have no client-side check: an empty value is sent as 0 and the backend rejects it.", "Fee sheet in super-admin has no max (365) hint for the frequency field, but the backend caps it at 365."]}
+    ],
+    "react_native_issues": []
+  },
+  "test_report_links": ["/app/backend/tests/test_serrapoint_iter11.py", "/app/test_reports/pytest/pytest_iter11.xml"],
+  "action_items": [
+    "api.ts: when detail is an array, format it (e.g. detail.map(d => d.msg).join(', ')) instead of showing '[object Object]'.",
+    "Add a web fallback for Alert.alert (window.alert/confirm) or use in-screen error text/toast so errors are visible on web.",
+    "admin-brand: validate recurring_message.every_days >= 1 and repeat >= 0 before save. Allow an empty input without forcing 0.",
+    "admin-order-new: validate duration >= 1. Use router.canGoBack() fallback after creating an order.",
+    "get_settings(): $unset default_monthly_cents/default_yearly_cents during migration.",
+    "Decide whether phase repeats should stop once the next phase is reached or after estimated_date.",
+    "Superadmin login: avoid mounting (tabs) client queries before the redirect to /super-admin."
+  ],
+  "critical_code_review_comments": [
+    "server.py is 2740 lines and should be split into routers (billing, platform, brand, orders).",
+    "GET /api/brand needs X-Tenant even with a tenant admin bearer token (returns 404 'Azienda non selezionata' without it). The frontend sends it; external clients should know this.",
+    "billing.tsx check(): reads user?.tenant?.status from the stale closure after refresh(), so the redirect may need two taps."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_serrapoint_iter11.py (new)",
+    "/app/backend/tests/test_serrapoint_iter8.py (checkout/mock-complete asserts moved to amount/period_days model; 2 obsolete tests skipped)",
+    "/app/backend/tests/test_brianza_iter6.py, test_serrapoint_iter7.py, test_serrapoint_iter9.py (obsolete monthly/yearly pricing tests marked skip)"
+  ],
+  "success_rate": {"backend": "100% (12/12 new; legacy suites 75 run: 64 pass, 11 skipped as obsolete pricing)", "frontend": "100% of requested flows (7/7); 4 minor UI issues"},
+  "seed_data_creation": "Created TEST_ tenants via register-business: TEST_Iter11 xxxx (pytest, one per run), TEST_UIBill lofnwq (slug test-uibill-lofnwq, admin test_uibill_lofnwq@example.com / Password12345, trialing) with client test_ui_client_iter11@example.com / Password123 and order 'TEST_UI Ordine 400gg'. Platform settings restored to 18700/15. TEST_Flow custom price reset to default. brianza was not modified.",
+  "retest_needed": true,
+  "should_main_agent_self_test": true,
+  "context_for_next_testing_agent": "Run test_serrapoint_iter11.py with -n 0 (pytest.ini enables xdist; module fixtures are order-dependent). GET /api/brand requires an X-Tenant header. Orders are created with POST /api/orders (not /api/admin/orders); messages are in GET /api/orders/{id}.messages. Clients can register only on an active tenant (mock checkout first). Old monthly/yearly tests are skipped with a reason.",
+  "rca_of_issue": "'[object Object]' errors: api.ts sets msg = j.detail, and for FastAPI 422 responses detail is an array of objects."
+}
