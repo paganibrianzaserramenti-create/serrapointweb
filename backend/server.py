@@ -240,6 +240,7 @@ async def get_settings() -> dict:
     if not s:
         s = {"id": "settings", "default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS}
         await db.platform_settings.insert_one(dict(s))
+    _app_url_cache["value"] = _clean_url(s.get("public_app_url") or "")
     if "default_amount_cents" not in s:  # migrazione dal vecchio modello mensile/annuale
         s.update({"default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS})
         await db.platform_settings.update_one({"id": "settings"}, {"$set": {"default_amount_cents": DEFAULT_AMOUNT_CENTS, "default_period_days": DEFAULT_PERIOD_DAYS}})
@@ -650,7 +651,13 @@ def _clean_url(raw: str) -> str:
     return (m.group(0) if m else (raw or "")).rstrip("/")
 
 
-PUBLIC_APP_URL = _clean_url(os.environ.get("PUBLIC_APP_URL") or "")
+ENV_APP_URL = _clean_url(os.environ.get("PUBLIC_APP_URL") or "")
+_app_url_cache = {"value": ""}  # impostabile dal Super Admin (platform_settings.public_app_url), prevale sull'env
+
+
+def app_url() -> str:
+    """Indirizzo pubblico della web app (QR, link, ritorno pagamenti)."""
+    return _app_url_cache["value"] or ENV_APP_URL
 logger.info(f"Stripe mode: {STRIPE_MODE}")
 
 
@@ -693,10 +700,11 @@ class TenantHitIn(BaseModel):
 class SettingsIn(BaseModel):
     default_amount_cents: Optional[int] = Field(default=None, ge=50, le=10_000_000)  # Importo
     default_period_days: Optional[int] = Field(default=None, ge=1, le=365)          # Frequenza di addebito in giorni
+    public_app_url: Optional[str] = Field(default=None, max_length=300)              # Indirizzo web app (QR e link)
 
 
 def tenant_link(slug: str) -> str:
-    return f"{PUBLIC_APP_URL}/?tenant={slug}"
+    return f"{app_url()}/?tenant={slug}"
 
 
 async def tenant_price(t: dict) -> tuple[int, int]:
@@ -861,7 +869,7 @@ async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
         session_id = f"mock_cs_{make_id()}"
         await db.tenants.update_one({"id": t["id"]}, {"$set": {"last_checkout_session": session_id,
                                                                "last_checkout_amount": amount, "last_checkout_status": "open"}})
-        return {"url": f"{PUBLIC_APP_URL}/mock-checkout?session_id={session_id}&tenant={t['slug']}", "session_id": session_id,
+        return {"url": f"{app_url()}/mock-checkout?session_id={session_id}&tenant={t['slug']}", "session_id": session_id,
                 "test_mode": True, "mock": True, "amount_cents": amount, "period_days": period,
                 "trial_days": TRIAL_DAYS if not t.get("trial_used") else 0}
     if not stripe.api_key:
@@ -876,8 +884,8 @@ async def billing_checkout(payload: CheckoutIn, u=Depends(require_admin)):
                                     "product_data": {"name": f"Abbonamento app {t['name']} ({period_label(period)})"}},
                      "quantity": 1}],
         subscription_data=sub_data, metadata={"tenant_id": t["id"]},
-        success_url=f"{PUBLIC_APP_URL}/billing-return?session_id={{CHECKOUT_SESSION_ID}}&tenant={t['slug']}",
-        cancel_url=f"{PUBLIC_APP_URL}/billing-return?cancelled=1&tenant={t['slug']}",
+        success_url=f"{app_url()}/billing-return?session_id={{CHECKOUT_SESSION_ID}}&tenant={t['slug']}",
+        cancel_url=f"{app_url()}/billing-return?cancelled=1&tenant={t['slug']}",
     )
     try:
         if not STRIPE_TEST_PROXY:
@@ -989,7 +997,7 @@ async def billing_portal(u=Depends(require_admin)):
         raise HTTPException(400, "Nessun abbonamento attivo")
     try:
         p = await run_in_threadpool(lambda: stripe.billing_portal.Session.create(
-            customer=t["stripe_customer_id"], return_url=f"{PUBLIC_APP_URL}/?tenant={t['slug']}"))
+            customer=t["stripe_customer_id"], return_url=f"{app_url()}/?tenant={t['slug']}"))
     except stripe.error.StripeError as e:
         raise HTTPException(502, f"Stripe: {e}")
     return {"url": p.url}
@@ -1191,7 +1199,7 @@ async def platform_patch_tenant(tenant_id: str, payload: TenantPatchIn, _=Depend
 
 @api.get("/platform/settings")
 async def platform_settings(_=Depends(require_superadmin)):
-    return {**(await get_settings()), "stripe_mode": STRIPE_MODE}
+    return {**(await get_settings()), "stripe_mode": STRIPE_MODE, "app_url": app_url()}
 
 
 @api.post("/platform/tenants/{tenant_id}/simulate")
@@ -1209,9 +1217,14 @@ async def platform_simulate(tenant_id: str, payload: SimulateIn, _=Depends(requi
 async def platform_settings_update(payload: SettingsIn, _=Depends(require_superadmin)):
     await get_settings()
     upd = {k: v for k, v in payload.dict().items() if v is not None}
+    if "public_app_url" in upd:
+        url = _clean_url(upd["public_app_url"])
+        if url and not url.startswith("http"):
+            raise HTTPException(400, "L'indirizzo della web app deve iniziare con https://")
+        upd["public_app_url"] = url
     if upd:
         await db.platform_settings.update_one({"id": "settings"}, {"$set": upd})
-    return {**(await get_settings()), "stripe_mode": STRIPE_MODE}
+    return {**(await get_settings()), "stripe_mode": STRIPE_MODE, "app_url": app_url()}
 
 
 @api.post("/register-push", status_code=201)

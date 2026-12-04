@@ -38,6 +38,7 @@ export default function SuperAdmin() {
   const [amount, setAmount] = useState("");   // Importo (€)
   const [period, setPeriod] = useState("");   // Frequenza di addebito (giorni)
   const [qrTenant, setQrTenant] = useState<any | null>(null);
+  const [urlEdit, setUrlEdit] = useState<string | null>(null); // Indirizzo web app (QR e link)
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["k"]>("all");
 
@@ -70,6 +71,12 @@ export default function SuperAdmin() {
     if (feeTarget.global) saveSettings.mutate({ default_amount_cents: a, default_period_days: d });
     else patch.mutate({ id: feeTarget.id, body: { amount_cents: a, period_days: d } });
     setFeeTarget(null);
+  };
+
+  const saveUrl = () => {
+    const v = (urlEdit || "").trim().replace(/\/$/, "");
+    if (!/^https?:\/\/[^\s/]+/.test(v)) return showAlert("Indirizzo non valido", "Inserisci l'indirizzo completo della web app, es. https://app.serrapoint.it");
+    saveSettings.mutate({ public_app_url: v }, { onSuccess: () => { invalidate(); setUrlEdit(null); showAlert("Salvato", "QR e link delle aziende ora puntano a " + v); } });
   };
 
   const resetFee = () => {
@@ -138,6 +145,27 @@ export default function SuperAdmin() {
         </View>
         <Feather name="edit-2" size={16} color={colors.onBrand} />
       </Pressable>
+
+      <View style={styles.urlCard} testID="super-app-url">
+        <Feather name="globe" size={16} color={colors.onSurface} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.urlTitle}>Indirizzo web app (QR e link clienti)</Text>
+          {urlEdit === null ? (
+            <Text style={styles.urlValue} numberOfLines={1}>{settings.data?.app_url || "Non impostato"}</Text>
+          ) : (
+            <TextInput testID="app-url-input" value={urlEdit} onChangeText={setUrlEdit} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://app.serrapoint.it" placeholderTextColor={colors.muted} style={[styles.input, { marginTop: spacing.xs }]} />
+          )}
+        </View>
+        {urlEdit === null ? (
+          <Pressable testID="app-url-edit" onPress={() => setUrlEdit(settings.data?.app_url || "https://")} hitSlop={8} style={{ padding: spacing.xs }}>
+            <Feather name="edit-2" size={16} color={colors.brand} />
+          </Pressable>
+        ) : (
+          <Pressable testID="app-url-save" onPress={saveUrl} hitSlop={8} style={{ padding: spacing.xs }}>
+            <Feather name="check" size={20} color={colors.success} />
+          </Pressable>
+        )}
+      </View>
 
       <Pressable testID="super-report-toggle" onPress={() => setShowReport((v) => !v)} style={styles.reportHead}>
         <Feather name="bar-chart-2" size={16} color={colors.onSurface} />
@@ -443,6 +471,9 @@ const styles = StyleSheet.create({
   presets: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   preset: { paddingHorizontal: spacing.md, minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   presetOn: { backgroundColor: colors.brand, borderColor: colors.brand },
+  urlCard: { flexDirection: "row", alignItems: "center", gap: spacing.md, backgroundColor: colors.surfaceSecondary, borderRadius: 14, padding: spacing.lg, marginTop: spacing.md },
+  urlTitle: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.onSurface },
+  urlValue: { fontFamily: fonts.body, fontSize: 12, color: colors.muted, marginTop: 2 },
   freeRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   freeTitle: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.onSurface },
   freeSub: { fontFamily: fonts.body, fontSize: 11, color: colors.muted, marginTop: 2 },
