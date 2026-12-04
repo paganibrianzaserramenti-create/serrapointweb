@@ -40,6 +40,8 @@ export const tokens = {
 };
 
 const BASE = (process.env.EXPO_PUBLIC_BACKEND_URL || "").replace(/\/$/, "");
+/** URL assoluto di una risorsa servita dal backend (es. immagine QR): il sito web non inoltra /api. */
+export const backendUrl = (path: string) => `${BASE}${path}`;
 
 // ---- Tenant (azienda) corrente: selezionata da QR / link / codice, persistita localmente ----
 const TENANT_KEY = "brz_tenant_slug";

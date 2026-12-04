@@ -5,7 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { Image } from "expo-image";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/src/api";
+import { api, backendUrl } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
@@ -386,10 +386,10 @@ export default function SuperAdmin() {
         <Pressable style={styles.backdrop} onPress={() => setQrTenant(null)} />
         <View style={[styles.sheet, { paddingBottom: insets.bottom + spacing.xl, alignItems: "center" }]}>
           <Text style={styles.sheetTitle}>QR di {qrTenant?.name}</Text>
-          {qrTenant && <Image source={{ uri: qrTenant.qr_url }} style={{ width: 220, height: 220, marginVertical: spacing.lg }} contentFit="contain" />}
+          {qrTenant && <Image source={{ uri: backendUrl(qrTenant.qr_path) }} style={{ width: 220, height: 220, marginVertical: spacing.lg }} contentFit="contain" />}
           <Text style={[styles.hint, { textAlign: "center" }]}>{qrTenant?.link}</Text>
           <View style={{ flexDirection: "row", gap: spacing.sm, marginTop: spacing.lg }}>
-            <Pressable testID="qr-download" onPress={() => qrTenant && Linking.openURL(qrTenant.qr_url)} style={styles.actBtn}>
+            <Pressable testID="qr-download" onPress={() => qrTenant && Linking.openURL(backendUrl(qrTenant.qr_path))} style={styles.actBtn}>
               <Feather name="download" size={14} color={colors.onSurface} />
               <Text style={styles.actText}>Scarica PNG</Text>
             </Pressable>

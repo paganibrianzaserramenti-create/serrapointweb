@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
 import { Image } from "expo-image";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "@/src/api";
+import { api, backendUrl } from "@/src/api";
 import { colors, fonts, spacing } from "@/src/theme";
 import { BrandButton } from "@/src/components/ui";
 
@@ -39,12 +39,12 @@ export default function MyQr() {
         ) : (
           <>
             <View style={styles.qrBox}>
-              <Image testID="my-qr-image" source={{ uri: t.qr_url }} style={{ width: 240, height: 240 }} contentFit="contain" />
+              <Image testID="my-qr-image" source={{ uri: backendUrl(t.qr_path) }} style={{ width: 240, height: 240 }} contentFit="contain" />
             </View>
             <Text style={styles.code}>Codice azienda: <Text style={{ fontFamily: fonts.bodySemi, color: colors.onSurface }}>{t.slug}</Text></Text>
             <Text style={styles.link}>{t.link}</Text>
             <BrandButton testID="qr-share" title="Condividi link e codice" onPress={share} style={{ alignSelf: "stretch", marginTop: spacing.xl }} />
-            <Pressable testID="qr-download" onPress={() => Linking.openURL(t.qr_url)} style={styles.linkBtn}>
+            <Pressable testID="qr-download" onPress={() => Linking.openURL(backendUrl(t.qr_path))} style={styles.linkBtn}>
               <Feather name="download" size={14} color={colors.brand} />
               <Text style={styles.linkText}>Scarica il QR (PNG)</Text>
             </Pressable>

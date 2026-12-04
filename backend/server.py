@@ -1,4 +1,5 @@
 import os
+import re
 import jwt
 import json
 import uuid
@@ -643,7 +644,13 @@ STRIPE_TEST_PROXY = STRIPE_MODE == "emergent-test"
 STRIPE_MOCK = STRIPE_MODE == "mock"
 STRIPE_LIVE = STRIPE_MODE == "live"
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
-PUBLIC_APP_URL = (os.environ.get("PUBLIC_APP_URL") or "").rstrip("/")
+def _clean_url(raw: str) -> str:
+    """Accetta anche valori incollati con markdown tipo "[https://x.it](https://x.it)" e restituisce solo l'URL."""
+    m = re.search(r"https?://[^\s\]\)\"']+", raw or "")
+    return (m.group(0) if m else (raw or "")).rstrip("/")
+
+
+PUBLIC_APP_URL = _clean_url(os.environ.get("PUBLIC_APP_URL") or "")
 logger.info(f"Stripe mode: {STRIPE_MODE}")
 
 
@@ -813,7 +820,7 @@ async def my_tenant(u=Depends(require_admin)):
     t = u.get("_tenant")
     out = await tenant_public(t)
     out["link"] = tenant_link(t["slug"])
-    out["qr_url"] = f"{PUBLIC_APP_URL}/api/t/{t['slug']}/qr.png"
+    out["qr_path"] = f"/api/t/{t['slug']}/qr.png"
     return out
 
 
@@ -1123,7 +1130,7 @@ async def platform_tenants(_=Depends(require_superadmin)):
         v["clients"] = await raw_db.users.count_documents({"tenant_id": t["id"], "role": "client"})
         v["owner_email"] = t.get("owner_email", "")
         v["link"] = tenant_link(t["slug"])
-        v["qr_url"] = f"{PUBLIC_APP_URL}/api/t/{t['slug']}/qr.png"
+        v["qr_path"] = f"/api/t/{t['slug']}/qr.png"
         b = await raw_db.brand.find_one({"tenant_id": t["id"], "id": "brand"}, {"_id": 0, "logo_url": 1, "primary_color": 1, "whatsapp": 1, "social": 1}) or {}
         v["logo_url"] = b.get("logo_url", "")
         v["primary_color"] = b.get("primary_color", "")
