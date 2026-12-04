@@ -102,7 +102,7 @@ export async function apiFetch(path: string, init: RequestInit = {}, retry = tru
     throw new Error("Abbonamento non attivo");
   }
 
-  if (res.status === 401 && retry) {
+  if (res.status === 401 && retry && !path.startsWith("/auth/login") && !path.startsWith("/auth/register")) {
     const refresh = await tokens.getRefresh();
     if (refresh) {
       const rr = await fetch(`${BASE}/api/auth/refresh`, {
