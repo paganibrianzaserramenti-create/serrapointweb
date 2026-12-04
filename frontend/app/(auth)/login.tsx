@@ -13,6 +13,7 @@ import { InstallBanner } from "@/src/components/install-banner";
 export default function Login() {
   const { login } = useAuth();
   const { brand } = useBrand();
+  const platformLogin = !tenant.get(); // nessuna azienda selezionata: accesso amministratore piattaforma
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [email, setEmail] = useState("");
@@ -43,11 +44,11 @@ export default function Login() {
         {brand.logo_url ? (
           <Image source={{ uri: assetUrl(brand.logo_url) }} style={styles.logo} contentFit="contain" />
         ) : null}
-        <Text style={styles.brand} testID="login-brand-name">{brand.company_name}</Text>
-        {brand.tagline ? <Text style={styles.brandSub}>{brand.tagline}</Text> : null}
+        <Text style={styles.brand} testID="login-brand-name">{platformLogin ? "SerraPoint" : brand.company_name}</Text>
+        {platformLogin ? <Text style={styles.brandSub}>Amministratore piattaforma</Text> : brand.tagline ? <Text style={styles.brandSub}>{brand.tagline}</Text> : null}
 
         <Text style={styles.title}>Bentornato</Text>
-        <Text style={styles.subtitle}>{brand.welcome_message}</Text>
+        <Text style={styles.subtitle}>{platformLogin ? "Accedi con le credenziali del Super Admin per gestire aziende, tariffe e accessi." : brand.welcome_message}</Text>
 
         <Text style={styles.label}>Email</Text>
         <TextInput

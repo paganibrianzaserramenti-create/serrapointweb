@@ -586,13 +586,12 @@ async def register(payload: RegisterIn, t: Optional[dict] = Depends(resolve_tena
 @api.post("/auth/login")
 async def login(payload: Credentials, t: Optional[dict] = Depends(resolve_tenant_slug)):
     email = payload.email.lower().strip()
-    u = None
-    if t:
+    # L'account piattaforma (super admin, senza tenant) ha sempre la precedenza, qualunque azienda sia selezionata
+    u = await raw_db.users.find_one({"email": email, "role": "superadmin"}, {"_id": 0})
+    if not u and t:
         u = await db.users.find_one({"email": email})
-    if not u:
-        # super admin (senza tenant) oppure login senza tenant selezionato: cerca ovunque
-        u = await raw_db.users.find_one({"email": email, "role": "superadmin"}, {"_id": 0}) or \
-            (None if t else await raw_db.users.find_one({"email": email}, {"_id": 0}))
+    if not u and not t:
+        u = await raw_db.users.find_one({"email": email}, {"_id": 0})
     if not u or not pwd.verify(payload.password, u["password_hash"]):
         raise HTTPException(401, "Credenziali non valide")
     return token_pair(u)
@@ -703,6 +702,8 @@ async def tenant_price(t: dict) -> tuple[int, int]:
 async def register_business(payload: RegisterBusinessIn):
     """Un nuovo serramentista registra la propria azienda: crea tenant + admin + brand di default."""
     email = payload.email.lower().strip()
+    if await raw_db.users.find_one({"email": email, "role": "superadmin"}, {"_id": 0, "id": 1}):
+        raise HTTPException(409, "Questa email è riservata all'amministratore della piattaforma: accedi dal link 'Amministratore piattaforma'")
     base = slugify(payload.company_name)
     slug = base
     n = 1

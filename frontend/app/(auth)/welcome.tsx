@@ -75,6 +75,11 @@ export default function Welcome() {
           <Feather name="chevron-right" size={20} color={colors.onSurface} />
         </Pressable>
         {busy && <ActivityIndicator color={colors.brand} style={{ marginTop: spacing.lg }} />}
+        <View style={{ flex: 1 }} />
+        <Pressable testID="welcome-superadmin" onPress={() => router.push("/(auth)/login")} style={styles.saLink} hitSlop={8}>
+          <Feather name="shield" size={14} color={colors.muted} />
+          <Text style={styles.saText}>Amministratore piattaforma? Accedi</Text>
+        </Pressable>
       </View>
     </KeyboardAvoidingView>
   );
@@ -82,6 +87,8 @@ export default function Welcome() {
 
 const styles = StyleSheet.create({
   wrap: { flex: 1, paddingHorizontal: spacing.xl },
+  saLink: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: spacing.xs, minHeight: 44, marginTop: spacing.lg },
+  saText: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.muted },
   eyebrow: { fontFamily: fonts.bodyMedium, fontSize: 11, letterSpacing: 2.5, textTransform: "uppercase", color: colors.muted },
   title: { fontFamily: fonts.display, fontSize: 36, color: colors.onSurface, marginTop: 4 },
   sub: { fontFamily: fonts.body, fontSize: 14, lineHeight: 21, color: colors.muted, marginTop: spacing.md },
