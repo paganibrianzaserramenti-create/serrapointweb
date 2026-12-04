@@ -579,6 +579,7 @@ async def register(payload: RegisterIn, t: Optional[dict] = Depends(resolve_tena
             })
             await db.users.update_one({"id": referrer["id"]}, {"$inc": {"reward_points": 50}})
     await db.users.insert_one(user)
+    await start_client_journey(user)
     return token_pair(user)
 
 
@@ -1929,12 +1930,13 @@ async def update_brand(payload: BrandIn, _=Depends(require_admin)):
             raise HTTPException(400, "Serve almeno un tipo di prodotto")
         update["product_types"] = cleaned
     if "order_phases" in update:
-        valid_keys = {p["key"] for p in ORDER_PHASES}
-        phases = [p for p in update["order_phases"] if p["key"] in valid_keys]
-        if len({p["key"] for p in phases}) != len(ORDER_PHASES):
-            raise HTTPException(400, "Devono essere presenti tutte le fasi dell'ordine")
+        phases = update["order_phases"]
+        if not phases:
+            raise HTTPException(400, "Serve almeno un messaggio automatico")
+        if len({p["key"] for p in phases}) != len(phases):
+            raise HTTPException(400, "Ogni messaggio deve avere una chiave univoca")
         if min(p["day"] for p in phases) != 0:
-            raise HTTPException(400, "La prima fase deve iniziare al giorno 0")
+            raise HTTPException(400, "Il primo messaggio (benvenuto) deve essere al giorno 0")
         update["order_phases"] = [{k: v for k, v in p.items() if v is not None} for p in sorted(phases, key=lambda p: p["day"])]
     update["updated_at"] = now_utc().isoformat()
     await db.brand.update_one({"id": "brand"}, {"$set": update})
@@ -2244,15 +2246,26 @@ COMPLETED_MSG = {
 
 def brand_phases(brand: dict) -> List[dict]:
     """Fasi ordine personalizzate dal brand (fallback alle fasi di default)."""
-    custom = {p["key"]: p for p in (brand.get("order_phases") or [])}
-    phases = [{**p, **{k: v for k, v in custom.get(p["key"], {}).items() if v not in (None, "")}} for p in ORDER_PHASES]
+    custom = brand.get("order_phases") or []
+    if not custom:
+        return sorted([dict(p) for p in ORDER_PHASES], key=lambda p: p["day"])
+    defaults = {p["key"]: p for p in ORDER_PHASES}
+    phases = [{**defaults.get(p["key"], {}), **{k: v for k, v in p.items() if v not in (None, "")}} for p in custom]
+    for p in phases:
+        p.setdefault("icon", "circle")
     return sorted(phases, key=lambda p: p["day"])
+
+
+def journey_duration(brand: dict) -> int:
+    """Durata della sequenza automatica = giorno dell'ultimo messaggio programmato (minimo 1)."""
+    return max(1, max((int(p["day"]) for p in brand_phases(brand)), default=1))
 
 
 async def order_view(o: dict) -> dict:
     brand = await get_brand_doc()
     start = date.fromisoformat(o["purchase_date"])
-    dur = o.get("duration_days", 90)
+    journey = bool(o.get("journey"))  # sequenza automatica avviata al Giorno 0 (attivazione app del cliente)
+    dur = journey_duration(brand) if journey else o.get("duration_days", 90)
     elapsed = (now_utc().date() - start).days
     completed = o["status"] == "completato"
     phases = []
@@ -2260,7 +2273,7 @@ async def order_view(o: dict) -> dict:
     for i, p in enumerate(brand_phases(brand)):
         # Giorni entro il percorso base (≤ 90) scalano in proporzione alla durata reale; giorni oltre 90 sono assoluti,
         # così una fase impostata a 400 giorni arriva davvero al giorno 400 (nessun tetto).
-        d = round(p["day"] * dur / 90) if p["day"] <= 90 else p["day"]
+        d = p["day"] if (journey or p["day"] > 90) else round(p["day"] * dur / 90)
         reached = completed or elapsed >= d
         if reached:
             current_idx = i
@@ -2278,6 +2291,23 @@ async def order_view(o: dict) -> dict:
         "estimated_date": (start + timedelta(days=dur)).isoformat(),
     })
     return view
+
+
+async def start_client_journey(user: dict) -> None:
+    """Giorno 0: nel momento in cui il cliente attiva l'app tramite il suo serramentista parte la sequenza
+    automatica anti-ansia (benvenuto subito, poi ogni messaggio programmato dall'azienda, poi il ricorrente)."""
+    if await db.orders.find_one({"user_id": user["id"], "journey": True}, {"_id": 0, "id": 1}):
+        return
+    brand = await get_brand_doc()
+    o = {"id": make_id(), "user_id": user["id"], "user_name": user.get("name", ""),
+         "title": f"Il tuo percorso con {brand['company_name']}", "purchase_date": now_utc().date().isoformat(),
+         "duration_days": journey_duration(brand), "status": "in_corso", "journey": True,
+         "internal_note": "Sequenza automatica avviata all'attivazione dell'app (Giorno 0)", "created_at": now_utc().isoformat()}
+    await db.orders.insert_one(dict(o))
+    try:
+        await sync_order_messages(o)
+    except Exception:
+        logger.exception("journey day-0 message failed")
 
 
 async def sync_order_messages(o: dict) -> None:

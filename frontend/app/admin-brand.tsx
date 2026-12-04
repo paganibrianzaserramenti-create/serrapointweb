@@ -247,6 +247,17 @@ export default function AdminBrand() {
   const setType = (idx: number, patch: Partial<ProductType>) => set({ product_types: form.product_types.map((t, i) => (i === idx ? { ...t, ...patch } : t)) });
   const removeType = (idx: number) => set({ product_types: form.product_types.filter((_, i) => i !== idx) });
   const addType = () => set({ product_types: [...form.product_types, { key: "", label: "", icon: "layout", title: "", usage: [], maintenance: [] }] });
+  const addPhase = () => {
+    const last = form.order_phases.reduce((m, p) => Math.max(m, p.day), 0);
+    set({ order_phases: [...form.order_phases, { key: `msg-${Date.now().toString(36)}`, day: last + 7, title: "", body: "", icon: "message-circle", repeat_every_days: 0 }] });
+  };
+  const removePhase = (key: string) => {
+    if (form.order_phases.length <= 1) return showAlert("Messaggi automatici", "Serve almeno il messaggio di benvenuto del giorno 0.");
+    showAlert("Eliminare questo messaggio?", "Non verrà più inviato ai clienti.", [
+      { text: "Annulla", style: "cancel" },
+      { text: "Elimina", style: "destructive", onPress: () => setForm((f) => ({ ...f, order_phases: f.order_phases.filter((p) => p.key !== key) })) },
+    ]);
+  };
   const slug = (s: string) => s.toLowerCase().trim().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
   const save = async () => {
@@ -254,8 +265,9 @@ export default function AdminBrand() {
     if (!HEX.test(form.primary_color) || !HEX.test(form.dark_color)) return showAlert("Colore non valido", "Usa il formato #RRGGBB.");
     const types = form.product_types.map((t) => ({ ...t, key: t.key || slug(t.label), title: t.title || t.label })).filter((t) => t.label.trim());
     if (!types.length) return showAlert("Prodotti", "Serve almeno un tipo di prodotto.");
-    if (form.order_phases.some((p) => !p.title.trim() || !p.body.trim())) return showAlert("Fasi ordine", "Ogni fase deve avere titolo e messaggio.");
-    if (form.order_phases.length && Math.min(...form.order_phases.map((p) => p.day)) !== 0) return showAlert("Fasi ordine", "La prima fase deve iniziare al giorno 0.");
+    if (!form.order_phases.length) return showAlert("Messaggi automatici", "Serve almeno un messaggio (il benvenuto del giorno 0).");
+    if (form.order_phases.some((p) => !p.title.trim() || !p.body.trim())) return showAlert("Messaggi automatici", "Ogni messaggio deve avere titolo e testo.");
+    if (Math.min(...form.order_phases.map((p) => p.day)) !== 0) return showAlert("Messaggi automatici", "Il primo messaggio (benvenuto) deve essere al giorno 0.");
     setSaving(true);
     try {
       const { logo_url, hero_image_url, ...rest } = form as any;
@@ -423,7 +435,7 @@ export default function AdminBrand() {
           </View>
         </Section>
 
-        <Section icon="truck" title="Fasi del tracciamento ordine" subtitle="Titolo, messaggio e giorno di attivazione di ogni fase, senza limiti di durata (i giorni fino a 90 si adattano in proporzione alla durata reale dell'ordine, quelli oltre 90 sono assoluti). Con 'Ripeti ogni' il messaggio si rinvia periodicamente finché l'ordine è in corso.">
+        <Section icon="truck" title="Messaggi automatici (sequenza anti-ansia)" subtitle="Il Giorno 0 è l'istante in cui il cliente attiva l'app con il tuo codice/QR: riceve subito il benvenuto e da lì parte il calendario. Aggiungi, modifica o elimina liberamente giorni e testi (es. 5, 10, 20, 26…), senza limite di giorni. Dopo l'ultimo messaggio parte il ricorrente qui sotto.">
           {[...form.order_phases].sort((a, b) => a.day - b.day).map((p) => {
             // Aggiornamento funzionale: nessuna perdita di caratteri digitando velocemente
             const setPhase = (patch: Partial<OrderPhase>) => setForm((f) => ({ ...f, order_phases: f.order_phases.map((x) => (x.key === p.key ? { ...x, ...patch } : x)) }));
@@ -438,11 +450,14 @@ export default function AdminBrand() {
               <View key={p.key} style={styles.typeCard} testID={`brand-phase-${p.key}`}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: spacing.md }}>
                   <View style={styles.phaseIcon}><Feather name={(p.icon || "circle") as any} size={16} color={colors.onBrand} /></View>
-                  <TextInput testID={`brand-phase-title-${p.key}`} value={p.title} onChangeText={(v) => setPhase({ title: v })} placeholder="Titolo fase" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1, minWidth: 0 }]} />
+                  <TextInput testID={`brand-phase-title-${p.key}`} value={p.title} onChangeText={(v) => setPhase({ title: v })} placeholder="Titolo messaggio" placeholderTextColor={colors.muted} style={[styles.input, { flex: 1, minWidth: 0 }]} />
                   <View style={styles.dayBox}>
                     <Text style={styles.dayLabel}>Giorno</Text>
                     <TextInput testID={`brand-phase-day-${p.key}`} value={dayValue} onChangeText={onDayChange} onBlur={onDayBlur} selectTextOnFocus keyboardType="number-pad" style={styles.dayInput} maxLength={4} />
                   </View>
+                  <Pressable testID={`brand-phase-remove-${p.key}`} onPress={() => removePhase(p.key)} hitSlop={8} style={{ padding: spacing.xs }}>
+                    <Feather name="trash-2" size={18} color={colors.error} />
+                  </Pressable>
                 </View>
                 <View style={styles.repeatRow}>
                   <Feather name="repeat" size={14} color={colors.muted} />
@@ -455,6 +470,10 @@ export default function AdminBrand() {
               </View>
             );
           })}
+          <Pressable testID="brand-phase-add" onPress={addPhase} style={styles.addRow}>
+            <Feather name="plus-circle" size={18} color={colors.brand} />
+            <Text style={styles.addText}>Aggiungi messaggio programmato</Text>
+          </Pressable>
         </Section>
 
         <Section icon="repeat" title="Messaggio ricorrente dopo la consegna" subtitle="Resta in contatto con il cliente a tempo indeterminato: un messaggio automatico ogni N giorni dopo l'installazione, senza limite massimo">

@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Linking, Modal, ActivityIndicator, RefreshControl } from "react-native";
+import { View, Text, StyleSheet, FlatList, Pressable, TextInput, Linking, Switch, Modal, ActivityIndicator, RefreshControl } from "react-native";
 import { showAlert } from "@/src/utils/alert";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Feather from "@react-native-vector-icons/feather";
@@ -89,6 +89,18 @@ export default function SuperAdmin() {
       { text: "Annulla", style: "cancel" },
       { text: "Conferma", style: k === "paused" ? "destructive" : "default", onPress: () => patch.mutate({ id: t.id, body: { admin_status: k } }) },
     ]);
+  };
+
+  const setFree = (t: any, on: boolean) => {
+    showAlert(
+      on ? "Attivare l'accesso gratuito?" : "Disattivare l'accesso gratuito?",
+      on ? `${t.name} userà tutta l'app senza pagare nulla e non verrà mai bloccata per mancato abbonamento.`
+         : `${t.name} tornerà a dipendere dall'abbonamento: senza pagamento (o prova) verrà bloccata.`,
+      [
+        { text: "Annulla", style: "cancel" },
+        { text: "Conferma", onPress: () => patch.mutate({ id: t.id, body: on ? { billing_exempt: true, manual_block: false } : { billing_exempt: false } }) },
+      ],
+    );
   };
 
   const list = useMemo(() => tenants.data || [], [tenants.data]);
@@ -296,6 +308,14 @@ export default function SuperAdmin() {
                     );
                   })}
                 </View>
+                <View style={styles.freeRow} testID={`tenant-free-${t.slug}`}>
+                  <Feather name="gift" size={16} color={t.billing_exempt ? colors.success : colors.muted} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.freeTitle}>Accesso gratuito</Text>
+                    <Text style={styles.freeSub}>{t.billing_exempt ? "Esente da pagamento: nessun addebito, mai bloccata" : "Segue l'abbonamento: senza pagamento viene bloccata"}</Text>
+                  </View>
+                  <Switch testID={`tenant-free-switch-${t.slug}`} value={!!t.billing_exempt} onValueChange={(v) => setFree(t, v)} trackColor={{ true: colors.success, false: colors.surfaceTertiary }} thumbColor={colors.surface} />
+                </View>
                 <View style={styles.actions}>
                   <Pressable testID={`tenant-fee-${t.slug}`} onPress={() => openFee(t)} style={styles.actBtn}>
                     <Feather name="tag" size={14} color={colors.onSurface} />
@@ -423,6 +443,10 @@ const styles = StyleSheet.create({
   presets: { flexDirection: "row", flexWrap: "wrap", gap: spacing.sm, marginTop: spacing.md },
   preset: { paddingHorizontal: spacing.md, minHeight: 36, justifyContent: "center", borderWidth: 1, borderColor: colors.border },
   presetOn: { backgroundColor: colors.brand, borderColor: colors.brand },
+  freeRow: { flexDirection: "row", alignItems: "center", gap: spacing.md, marginTop: spacing.md, paddingTop: spacing.md, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  freeTitle: { fontFamily: fonts.bodyMedium, fontSize: 13, color: colors.onSurface },
+  freeSub: { fontFamily: fonts.body, fontSize: 11, color: colors.muted, marginTop: 2 },
+
   presetText: { fontFamily: fonts.bodySemi, fontSize: 12, color: colors.onSurface },
   teleRow: { flexDirection: "row", gap: spacing.sm, marginTop: spacing.md },
   tele: { flex: 1, alignItems: "center", paddingVertical: spacing.sm, backgroundColor: colors.surface, gap: 2 },

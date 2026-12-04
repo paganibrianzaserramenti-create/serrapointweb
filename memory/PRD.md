@@ -127,3 +127,9 @@ Backend: 18/18 pytest pass. Frontend: login/home/service creation verificati.
 - Messaggi automatici: nessun tetto su giorno fase / durata ordine; `repeat_every_days` per fase (ripete finché l'ordine è in corso); `recurring_message` per azienda (ogni N giorni dopo la consegna, indefinito). Giorni fase ≤90 scalano con la durata, >90 assoluti.
 - Fix post-test: errori 422 leggibili in api.ts; `showAlert` (web usa window.alert/confirm) in super-admin e admin-brand.
 - Test: iteration_11 backend 12/12 nuovi (+64 pass, 11 skip obsoleti), frontend 7/7 flussi.
+
+## Iterazione 16 — Sequenza anti-ansia dal Giorno 0 + Accesso gratuito per azienda
+- **Giorno 0 = attivazione app del cliente**: `POST /auth/register` crea automaticamente un "percorso" (`orders` con `journey: true`, titolo "Il tuo percorso con {azienda}") e invia subito il messaggio di benvenuto (push + email). Da lì il calendario dei messaggi programmati (giorni assoluti, nessun tetto) e poi il ricorrente post-consegna (`recurring_message`). Idempotente per utente.
+- **Messaggi liberi**: `order_phases` non è più vincolato alle 9 fasi di default: il serramentista può aggiungere (`brand-phase-add`), modificare ed eliminare (`brand-phase-remove-<key>`) qualunque messaggio; vincoli: ≥1 messaggio, chiavi univoche, il primo al giorno 0.
+- **Accesso gratuito**: switch `tenant-free-switch-<slug>` in /super-admin → `PATCH /platform/tenants/{id}` `{billing_exempt: true, manual_block: false}`; l'azienda è `active` senza addebito e non viene mai mandata a /blocked. OFF → torna a dipendere dall'abbonamento.
+- Test: `backend/tests/test_journey_free_access.py` (3/3, eseguire con `-n 0`).
